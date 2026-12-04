@@ -36,12 +36,22 @@ def gecko_manifest(kind: str) -> dict:
     return m
 
 
+# No Firefox, as funções "chrome.*" do Manifest V2 só aceitam callback; as "browser.*" devolvem promessas,
+# que é o que o código da extensão usa. O pacote do Firefox/Tor passa a usar "browser" no lugar de "chrome".
+GECKO_BUILD_JS = """var VORTEX_BUILD = { browser: "KIND" };
+if (typeof browser !== "undefined" && browser.runtime) {
+  try { Object.defineProperty(globalThis, "chrome", { value: browser, configurable: true, writable: true }); }
+  catch (e) { try { globalThis.chrome = browser; } catch (e2) { /* mantém o original */ } }
+}
+"""
+
+
 def build(kind: str, out: Path) -> Path:
     folder = out / f"extension-{kind}"
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(SRC, folder, ignore=shutil.ignore_patterns("pair.json", "*.md"))
     (folder / "manifest.json").write_text(json.dumps(gecko_manifest(kind), ensure_ascii=False, indent=2), encoding="utf-8")
-    (folder / "build.js").write_text(f'var VORTEX_BUILD = {{ browser: "{kind}" }};\n', encoding="utf-8")
+    (folder / "build.js").write_text(GECKO_BUILD_JS.replace("KIND", kind), encoding="utf-8")
     xpi = out / f"extension-{kind}.xpi"
     with zipfile.ZipFile(xpi, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(folder.rglob("*")):

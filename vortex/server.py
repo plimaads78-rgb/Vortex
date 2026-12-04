@@ -15,7 +15,7 @@ import sys
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from . import APP_NAME, VERSION
 
@@ -69,7 +69,18 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             return None
 
+    def _local_path(self):
+        """Pedidos que chegam no formato de proxy ("POST http://127.0.0.1:porta/rota"): a extensão do Tor Browser
+        usa o próprio Vortex como proxy para sair direto, sem passar pela rede Tor. Só as rotas do Vortex respondem."""
+        if self.path.startswith(("http://", "https://")):
+            parts = urlsplit(self.path)
+            if parts.hostname not in ("127.0.0.1", "localhost") or (parts.port or 80) != self.server.bridge.port:
+                self.path = "/__recusado__"
+            else:
+                self.path = parts.path + (f"?{parts.query}" if parts.query else "")
+
     def do_OPTIONS(self):  # noqa: N802
+        self._local_path()
         origin = self._ext_origin()
         self.send_response(204 if origin else 403)
         if origin:   # pré-verificação só para extensões; páginas da web continuam bloqueadas
@@ -80,6 +91,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):  # noqa: N802
+        self._local_path()
         route, _, query = self.path.partition("?")
         if route == "/ping" and not self._from_web_page():
             return self._send(200, {"app": APP_NAME, "version": VERSION, "ok": True})
@@ -136,6 +148,7 @@ class _Handler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):  # noqa: N802
+        self._local_path()
         bridge = self.server.bridge
         if self._from_web_page():
             return self._send(403, {"ok": False, "error": "Origem não permitida."})

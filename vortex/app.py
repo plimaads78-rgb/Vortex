@@ -168,9 +168,12 @@ def geckotest(root: str) -> int:
     env = dict(os.environ, TOR_SKIP_LAUNCH="1", TOR_SKIP_CONTROLPORTTEST="1", MOZ_HEADLESS="1")
     flags = 0x08000000 if sys.platform == "win32" else 0
 
+    console = Path(tempfile.gettempdir()) / "vortex-geckotest-firefox.log"
+
     def run_browser(seconds: float, until=None):
-        proc = subprocess.Popen([str(exe), "-headless", "-no-remote", "-profile", str(profile), "about:blank"],
-                                env=env, creationflags=flags)
+        with open(console, "ab") as out_f:
+            proc = subprocess.Popen([str(exe), "-headless", "-no-remote", "-profile", str(profile), "about:blank"],
+                                    env=env, creationflags=flags, stdout=out_f, stderr=subprocess.STDOUT)
         t0 = time.time()
         while time.time() - t0 < seconds and not (until and until()):
             time.sleep(1)
@@ -184,12 +187,32 @@ def geckotest(root: str) -> int:
         report["first_run_s"] = run_browser(25, until=lambda: (profile / "prefs.js").exists())
     info = {"key": "tor", "name": "Tor Browser", "family": "tor", "profile": str(profile)}
     report["install"] = browsers.install_gecko(info, settings)
+    # só no teste: mensagens do navegador e das extensões vão para o log (diagnóstico quando algo falha)
+    with open(profile / "user.js", "a", encoding="utf-8") as f:
+        for k in ("browser.dom.window.dump.enabled", "devtools.console.stdout.chrome", "devtools.console.stdout.content",
+                  "extensions.logging.enabled"):
+            f.write(f'user_pref("{k}", true);\n')
+    console.write_bytes(b"")
     try:
         report["permissions_file"] = json.loads((profile / "extension-preferences.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         report["permissions_file"] = str(e)
     report["browser_s"] = run_browser(90, until=lambda: bool(hits))
     report["hello"] = hits[:3]
+    try:
+        addons = json.loads((profile / "extensions.json").read_text(encoding="utf-8")).get("addons", [])
+        report["addon"] = next(({k: a.get(k) for k in ("id", "version", "active", "userDisabled", "appDisabled", "softDisabled",
+                                                       "signedState", "location", "type", "visible", "path")}
+                                for a in addons if a.get("id") == "vortex-tor@vortex.local"), "não encontrada no extensions.json")
+    except (OSError, ValueError) as e:
+        report["addon"] = f"extensions.json: {e}"
+    try:
+        lines = console.read_text(encoding="utf-8", errors="replace").splitlines()
+        keys = ("vortex", "Vortex", "addons.", "XPI", "WebExtension", "proxy", "signature", "Extension", "error", "Error")
+        report["console"] = [ln[:300] for ln in lines if any(k in ln for k in keys)][-80:]
+        report["console_lines"] = len(lines)
+    except OSError:
+        report["console"] = []
     report["connected"] = bool(hits)
     report["private_windows"] = bool(hits) and hits[0].get("incognito") is True
     report["ok"] = report["connected"] and report["private_windows"] and bool(report["install"].get("ok"))

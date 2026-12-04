@@ -225,6 +225,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     chrome.contextMenus.create({ id: "vortex-media", title: "Baixar este áudio com Vortex", contexts: ["audio"] });
     chrome.contextMenus.create({ id: "vortex-page", title: "Baixar vídeo desta página com Vortex", contexts: ["page", "frame"] });
   });
+  await pairingReady;   // pacotes do Firefox/Tor já chegam conectados: nada de pedir "Permitir?" de novo
   const cfg = await getConfig();
   if (!cfg.token) pairWithVortex();
   if (details.reason === "install") chrome.runtime.openOptionsPage();
@@ -303,7 +304,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
 
 /* ------------------------------------------------------------ Firefox / Tor Browser */
 // Pacotes instalados pelo próprio Vortex já vêm conectados (pair.json com o token).
-(async () => {
+const pairingReady = (async () => {
   try {
     const cfg = await getConfig();
     if (cfg.token) return;
@@ -322,18 +323,21 @@ async function hello() {
   try { if (typeof browser !== "undefined" && browser.extension && browser.extension.isAllowedIncognitoAccess) incognito = await browser.extension.isAllowedIncognitoAccess(); } catch { /* */ }
   const res = await vortexCall("/prefs", { hello: true, browser: browserName(), version: chrome.runtime.getManifest().version, incognito });
   if (res.ok) prefsCache = { at: Date.now(), data: res };
+  else console.warn(`Vortex: sem conexão com o programa (${res.code || ""} ${res.error || ""})`);
 }
 if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { hello(); });
 
-// No Tor Browser, tudo — inclusive 127.0.0.1 — vai para a rede Tor, que recusa o próprio computador.
-// Só as chamadas desta extensão para o Vortex saem direto; as páginas continuam sem acesso ao seu computador.
+// No Tor Browser, tudo — inclusive 127.0.0.1 — vai para a rede Tor, que recusa o próprio computador, e o navegador
+// não deixa extensões pedirem conexão "direta". Por isso as chamadas desta extensão ao Vortex usam o próprio Vortex
+// como proxy: a conexão vai direto para 127.0.0.1:<porta> e só ele responde. As páginas continuam sem acesso ao
+// seu computador e todo o resto continua pela rede Tor.
 if (IS_TOR && typeof browser !== "undefined" && browser.proxy && browser.proxy.onRequest) {
   const mine = chrome.runtime.getURL("");
   browser.proxy.onRequest.addListener(async (req) => {
     const cfg = await cachedConfig();
     const fromMe = (req.originUrl || req.documentUrl || "").startsWith(mine) || (!req.originUrl && req.tabId === -1);
     let port = ""; try { port = new URL(req.url).port; } catch { /* */ }
-    if (fromMe && port === String(cfg.port)) return { type: "direct" };
+    if (fromMe && port === String(cfg.port)) return { type: "http", host: "127.0.0.1", port: Number(cfg.port) };
     return undefined;
   }, { urls: ["http://127.0.0.1/*"] });
 }

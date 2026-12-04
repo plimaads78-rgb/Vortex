@@ -79,7 +79,8 @@ async function vortexCall(route, body) {
     if (r.status === 401) return { ok: false, code: "unpaired", error: "Conecte a extensão de novo ao Vortex." };
     if (!r.ok) return { ok: false, error: data.error || `Erro ${r.status}` };
     return { ok: true, ...data };
-  } catch {
+  } catch (e) {
+    console.warn("Vortex: falha ao chamar o programa:", String(e && e.message || e));
     return { ok: false, code: "offline", error: "O Vortex não está aberto neste computador." };
   }
 }

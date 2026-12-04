@@ -1,0 +1,273 @@
+// Chrome/Edge/Brave/Opera/Vivaldi carregam os scripts por aqui; Firefox e Tor pelo manifesto.
+if (typeof importScripts === "function") importScripts("build.js", "common.js");
+
+const MY_ID = chrome.runtime.id;
+const tabs = new Map(); // tabId -> Map(key -> mídia)
+
+/* Configuração em memória: o capturador roda a cada resposta da rede e não pode ler o disco toda vez. */
+let cfgCache = null;
+async function cachedConfig() { return cfgCache || (cfgCache = await getConfig()); }
+chrome.storage.onChanged.addListener((_, area) => { if (area === "local") cfgCache = null; });
+
+/* ------------------------------------------------------------ captura de mídias */
+const DOC_EXT = /\.(pdf|zip|rar|7z|exe|msi|apk|iso|docx?|xlsx?|pptx?|epub|tar|gz|dmg|csv|txt)$/i;
+const VIDEO_EXT = /\.(mp4|webm|mkv|mov|m4v|flv|avi)$/i;
+const AUDIO_EXT = /\.(mp3|m4a|ogg|opus|wav|flac|aac)$/i;
+const SEGMENT = /\.(ts|m4s|vtt|webvtt|key|init)(\?|$)|[/_-](seg|chunk|frag|fragment)[-_]?\d+|videoplayback|\/range\/|bytestart=/i;
+
+// Vídeos do Blogger/Google Drive tocam direto de googlevideo.com (arquivo inteiro, não fragmentos do YouTube).
+const GOOGLE_PROGRESSIVE = /googlevideo\.com\/videoplayback\?.*[?&]source=(blogger|docs|drive|picasa)\b/i;
+
+function classify(url, ct, disposition) {
+  let path = "";
+  try { path = new URL(url).pathname.toLowerCase(); } catch { return null; }
+  ct = (ct || "").toLowerCase();
+  if (/\.m3u8$/.test(path) || /mpegurl/.test(ct)) {
+    // Playlists só de áudio (ex.: X/Twitter "/pl/mp4a/32000/") nunca são o vídeo.
+    return /\/mp4a\/|[/_-]audio[/_-]/i.test(path) ? "audio" : "stream";
+  }
+  if (/\.mpd$/.test(path) || /dash\+xml/.test(ct)) return "stream";
+  if (/^text\/html|^application\/(json|javascript)|^text\//.test(ct)) return null;
+  if (GOOGLE_PROGRESSIVE.test(url) && /^video\//.test(ct)) return "video";
+  if (SEGMENT.test(url)) return null;
+  if (ct.startsWith("video/") || VIDEO_EXT.test(path)) return "video";
+  if (ct.startsWith("audio/") || AUDIO_EXT.test(path)) return "audio";
+  if (ct.startsWith("image/")) return "image";
+  if (/attachment/i.test(disposition || "") || DOC_EXT.test(path)) return "doc";
+  return null;
+}
+
+function nameFrom(url, disposition) {
+  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(disposition || "");
+  if (m) { try { return decodeURIComponent(m[1]); } catch { return m[1]; } }
+  try { return decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || hostOf(url)); } catch { return url; }
+}
+
+async function tabMedia(tabId) {
+  if (!tabs.has(tabId)) {
+    const saved = (await chrome.storage.session.get(`media:${tabId}`))[`media:${tabId}`] || [];
+    tabs.set(tabId, new Map(saved.map((m) => [m.key, m])));
+  }
+  return tabs.get(tabId);
+}
+
+const saveTimers = new Map();   // um temporizador por aba (antes, uma aba apagava o salvamento da outra)
+function persist(tabId) {
+  clearTimeout(saveTimers.get(tabId));
+  saveTimers.set(tabId, setTimeout(async () => {
+    saveTimers.delete(tabId);
+    const map = tabs.get(tabId); if (!map) return;
+    await chrome.storage.session.set({ [`media:${tabId}`]: [...map.values()].slice(-200) });
+    const n = [...map.values()].filter((m) => m.type === "video" || m.type === "stream" || m.type === "audio").length;
+    chrome.action.setBadgeText({ tabId, text: n ? String(n) : "" });
+    chrome.action.setBadgeBackgroundColor({ tabId, color: "#e5202e" });
+  }, 300));
+}
+
+async function record(tabId, item) {
+  if (tabId < 0) return;
+  const map = await tabMedia(tabId);
+  let key = item.url;
+  if (item.type === "stream") { try { key = new URL(item.url).origin + new URL(item.url).pathname; } catch { /* mantém */ } }
+  const prev = map.get(key);
+  if (prev) { prev.size = Math.max(prev.size || 0, item.size || 0); return; }
+  if (item.type === "stream" && [...map.values()].filter((m) => m.type === "stream").length >= 4) return;
+  map.set(key, { key, ...item, time: Date.now() });
+  persist(tabId);
+}
+
+chrome.webRequest.onHeadersReceived.addListener(async (d) => {
+  if (d.tabId < 0 || d.statusCode >= 400) return;
+  const h = Object.fromEntries((d.responseHeaders || []).map((x) => [x.name.toLowerCase(), x.value || ""]));
+  const type = classify(d.url, h["content-type"], h["content-disposition"]);
+  if (!type) return;
+  let size = parseInt(h["content-length"] || "0", 10) || 0;
+  const range = /\/(\d+)\s*$/.exec(h["content-range"] || ""); if (range) size = parseInt(range[1], 10);
+  if (type === "image") {
+    if (!size || size < (await cachedConfig()).imageMinKB * 1024) return;
+  }
+  if ((type === "video" || type === "audio") && size && size < 200 * 1024) return;
+  let page = "";
+  try { page = (await chrome.tabs.get(d.tabId)).url || ""; } catch { /* aba fechada */ }
+  record(d.tabId, { url: d.url, type, size, name: nameFrom(d.url, h["content-disposition"]), page, mime: h["content-type"] || "" });
+}, { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "object", "other", "image"] }, ["responseHeaders"]);
+
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === "loading" && info.url) { tabs.set(tabId, new Map()); chrome.storage.session.remove(`media:${tabId}`); chrome.action.setBadgeText({ tabId, text: "" }); }
+});
+chrome.tabs.onRemoved.addListener((tabId) => { tabs.delete(tabId); chrome.storage.session.remove(`media:${tabId}`); });
+
+/* ------------------------------------------------------------ análise do vídeo (o que mandar ao Vortex) */
+async function buildProbe(tabId, msg, sender) {
+  let tab = null;
+  try { tab = await chrome.tabs.get(tabId); } catch { /* aba fechada */ }
+  const page = (tab && /^https?:/.test(tab.url || "") ? tab.url : "") || msg.page || "";
+  const title = (tab && tab.title) || "";
+  const candidates = [];
+  const push = (c) => { if (c.url && /^https?:/i.test(c.url) && c.url !== page && !candidates.some((x) => x.url === c.url)) candidates.push(c); };
+  if (msg.post) push({ url: msg.post, type: "post" });
+  // Frames: o do próprio player e os "pais" dele (ex.: site → player do Blogger → player do Google).
+  let frames = [];
+  try { frames = (await chrome.webNavigation.getAllFrames({ tabId })) || []; } catch { /* sem permissão */ }
+  const byId = new Map(frames.map((f) => [f.frameId, f]));
+  let f = sender && sender.frameId ? byId.get(sender.frameId) : null;
+  if (msg.frame && !msg.top) push({ url: msg.frame, type: "frame", own: true });
+  for (let i = 0; f && f.parentFrameId > 0 && i < 6; i++) { f = byId.get(f.parentFrameId); if (f) push({ url: f.url, type: "frame" }); }
+  for (const fr of frames) if (fr.frameId !== 0) push({ url: fr.url, type: "frame" });
+  const map = await tabMedia(tabId);
+  [...map.values()].filter((m) => m.type === "stream" || m.type === "video").sort((a, b) => (b.size || 0) - (a.size || 0))
+    .slice(0, 6).forEach((m) => push({ url: m.url, type: m.type, size: m.size, mime: m.mime || "" }));
+  return { url: page, page, title, candidates: candidates.slice(0, 16), network: IS_TOR ? "tor" : "" };
+}
+
+/* ------------------------------------------------------------ notificações e envio */
+function notify(message) {
+  chrome.notifications.create({ type: "basic", iconUrl: "icons/icon128.png", title: "Vortex", message, priority: 0 });
+}
+
+const IS_TOR = typeof VORTEX_BUILD !== "undefined" && VORTEX_BUILD.browser === "tor";
+
+async function addToVortex(payload) {
+  if (IS_TOR) payload.network = "tor";   // o Vortex baixa pela rede Tor (não expõe o IP e abre .onion)
+  if (payload.mode !== "video" && !payload.cookies) payload.cookies = await cookieHeader(payload.url);
+  payload.userAgent = navigator.userAgent;
+  let res = await vortexCall("/add", payload);
+  if (!res.ok && res.code === "unpaired") {
+    const paired = await pairWithVortex();
+    if (paired.ok) res = await vortexCall("/add", payload);
+  }
+  if (!res.ok) notify(res.error);
+  return res;
+}
+
+let prefsCache = { at: 0, data: null };
+async function prefs() {
+  if (prefsCache.data && Date.now() - prefsCache.at < 15000) return prefsCache.data;
+  const res = await vortexCall("/prefs", {});
+  if (res.ok) prefsCache = { at: Date.now(), data: res };
+  return res;
+}
+
+/* ------------------------------------------------------------ mensagens (popup e botão sobre o vídeo) */
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    const tabId = msg.tabId ?? sender.tab?.id ?? -1;
+    switch (msg.type) {
+      case "media-list": {
+        const map = await tabMedia(tabId);
+        return reply([...map.values()].sort((a, b) => (b.size || 0) - (a.size || 0)));
+      }
+      case "links": {
+        for (const l of msg.items || []) record(tabId, { url: l.url, type: l.type, size: 0, name: l.name, page: sender.tab?.url || "" });
+        return reply(true);
+      }
+      case "prefs": return reply(await prefs());
+      case "probe": {
+        const req = await buildProbe(tabId, msg, sender);
+        let res = await vortexCall("/probe", req);
+        if (!res.ok && res.code === "unpaired") { const p = await pairWithVortex(); if (p.ok) res = await vortexCall("/probe", req); }
+        if (res && res.ok && !res.pageTitle) res.pageTitle = req.title;
+        return reply(res);
+      }
+      case "add": { prefsCache.at = 0; return reply(await addToVortex(msg.payload)); }
+      case "pair": return reply(await pairWithVortex());
+      case "status": {
+        const cfg = await getConfig();
+        const online = await pingVortex(cfg);
+        let paired = false;
+        if (online && cfg.token) paired = (await vortexCall("/prefs", {})).ok;
+        return reply({ online, paired, overlay: cfg.overlay });
+      }
+      case "config": return reply(await getConfig());
+      default: return reply(null);
+    }
+  })();
+  return true;
+});
+
+/* ------------------------------------------------------------ menus e atalho */
+chrome.runtime.onInstalled.addListener(async (details) => {
+  chrome.contextMenus.removeAll(() => {
+    // Em imagens e vídeos o Vortex mostra só "Salvar como GIF" — sozinho, o item aparece solto no menu (sem submenu).
+    chrome.contextMenus.create({ id: "vortex-gif", title: "Salvar como GIF (Vortex)", contexts: ["image", "video"] });
+    chrome.contextMenus.create({ id: "vortex-link", title: "Baixar link com Vortex", contexts: ["link"] });
+    chrome.contextMenus.create({ id: "vortex-media", title: "Baixar este áudio com Vortex", contexts: ["audio"] });
+    chrome.contextMenus.create({ id: "vortex-page", title: "Baixar vídeo desta página com Vortex", contexts: ["page", "frame"] });
+  });
+  const cfg = await getConfig();
+  if (!cfg.token) pairWithVortex();
+  if (details.reason === "install") chrome.runtime.openOptionsPage();
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const referer = tab?.url || "";
+  if (info.menuItemId === "vortex-gif") {
+    const meta = { page_title: tab?.title || "", title: tab?.title || "" };
+    const direct = info.srcUrl && /^https?:/i.test(info.srcUrl);
+    // Vídeo de streaming (blob:) não tem arquivo direto: baixa pela página e converte.
+    if (!direct) return addToVortex({ url: info.frameUrl || info.pageUrl || referer, page: referer, mode: "video", convert: "gif", meta });
+    return addToVortex({ url: info.srcUrl, referer, page: referer, mode: "http", convert: "gif", meta });
+  }
+  if (info.menuItemId === "vortex-link" && info.linkUrl) addToVortex({ url: info.linkUrl, referer, page: referer, mode: "auto" });
+  else if (info.menuItemId === "vortex-media" && info.srcUrl) {
+    if (/^(blob|data):/.test(info.srcUrl)) addToVortex({ url: info.pageUrl || referer, page: referer, mode: "video" });
+    else addToVortex({ url: info.srcUrl, referer, page: referer, mode: info.mediaType === "image" ? "http" : "auto" });
+  } else if (info.menuItemId === "vortex-page") addToVortex({ url: info.frameUrl || info.pageUrl || referer, page: referer, mode: "video" });
+});
+
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== "send-page") return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.url) addToVortex({ url: tab.url, page: tab.url, mode: "video" });
+});
+
+/* ------------------------------------------------------------ captura de downloads do navegador */
+const extOf = (name) => (/\.([a-z0-9]{1,8})$/i.exec(name || "")?.[1] || "").toLowerCase();
+
+chrome.downloads.onCreated.addListener(async (item) => {
+  const cfg = await cachedConfig();
+  if (!cfg.intercept || !cfg.token) return;
+  if (item.byExtensionId && item.byExtensionId === MY_ID) return;
+  const url = item.finalUrl || item.url;
+  if (!/^https?:/i.test(url) || item.state !== "in_progress") return;
+  if (cfg.minSizeKB > 0 && item.totalBytes > 0 && item.totalBytes < cfg.minSizeKB * 1024) return;
+  const name = (item.filename || "").split(/[\\/]/).pop();
+  const ignored = cfg.ignoreExts.split(",").map((e) => e.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
+  let ext = extOf(name); try { ext = ext || extOf(new URL(url).pathname); } catch { /* ignora */ }
+  if (ext && ignored.includes(ext)) return;
+  if (!(await pingVortex(cfg))) return; // Vortex fechado: o navegador baixa normalmente
+
+  try { await chrome.downloads.cancel(item.id); } catch { return; }
+  const [after] = await chrome.downloads.search({ id: item.id });
+  if (after && after.state === "complete") return;
+  chrome.downloads.erase({ id: item.id }).catch(() => {});
+
+  const res = await addToVortex({ url, referer: item.referrer || "", page: item.referrer || "", filename: name, fileSize: item.totalBytes || item.fileSize || 0, mode: "http" });
+  if (!res.ok) chrome.downloads.download({ url }).catch(() => {});
+});
+
+/* ------------------------------------------------------------ Firefox / Tor Browser */
+// Pacotes instalados pelo próprio Vortex já vêm conectados (pair.json com o token).
+(async () => {
+  try {
+    const cfg = await getConfig();
+    if (cfg.token) return;
+    const r = await fetch(chrome.runtime.getURL("pair.json"));
+    if (!r.ok) return;
+    const p = await r.json();
+    if (p && p.token) await chrome.storage.local.set({ token: p.token, port: p.port || cfg.port });
+  } catch { /* sem pareamento embutido */ }
+})();
+
+// No Tor Browser, tudo — inclusive 127.0.0.1 — vai para a rede Tor, que recusa o próprio computador.
+// Só as chamadas desta extensão para o Vortex saem direto; as páginas continuam sem acesso ao seu computador.
+if (IS_TOR && typeof browser !== "undefined" && browser.proxy && browser.proxy.onRequest) {
+  const mine = chrome.runtime.getURL("");
+  browser.proxy.onRequest.addListener(async (req) => {
+    const cfg = await cachedConfig();
+    const fromMe = (req.originUrl || req.documentUrl || "").startsWith(mine) || (!req.originUrl && req.tabId === -1);
+    let port = ""; try { port = new URL(req.url).port; } catch { /* */ }
+    if (fromMe && port === String(cfg.port)) return { type: "direct" };
+    return undefined;
+  }, { urls: ["http://127.0.0.1/*"] });
+}

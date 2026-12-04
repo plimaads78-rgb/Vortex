@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Vortex — opções</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="options">
+  <div class="glow" aria-hidden="true"></div>
+  <main>
+    <header class="opt-head">
+      <img src="icons/icon48.png" alt="" width="40" height="40">
+      <div><h1>Vortex Downloader</h1><p class="hint">Extensão do gerenciador de downloads Vortex.</p></div>
+    </header>
+
+    <section>
+      <div class="row-between">
+        <div><b>Conexão com o Vortex</b><p class="hint" id="conn-text">Verificando…</p></div>
+        <button id="pair" class="primary">Conectar</button>
+      </div>
+    </section>
+
+    <section>
+      <label class="switch-row"><span><b>Botão “Baixar” sobre os vídeos</b><span class="hint">Aparece quando um vídeo toca ou ao passar o mouse sobre ele.</span></span><input type="checkbox" id="overlay"></label>
+      <label>Posição do botão</label>
+      <div class="modes" role="radiogroup" aria-label="Posição do botão">
+        <label class="mode"><input type="radio" name="mode" value="float"><span><b>Flutuante</b><span class="hint">Aparece sobre o vídeo e pode ser arrastado; o Vortex lembra o lugar em cada site. Botão direito volta ao player.</span></span></label>
+        <label class="mode"><input type="radio" name="mode" value="player"><span><b>Preso ao player</b><span class="hint">Sempre no canto superior direito do vídeo.</span></span></label>
+        <label class="mode"><input type="radio" name="mode" value="corner"><span><b>Canto da página</b><span class="hint">Fixo no canto inferior direito enquanto houver vídeo.</span></span></label>
+      </div>
+      <label for="hidden-sites">Não mostrar o botão nestes sites (separados por vírgula)</label>
+      <input id="hidden-sites" type="text" placeholder="ex.: netflix.com, primevideo.com">
+    </section>
+
+    <section>
+      <label class="switch-row"><span><b>Enviar downloads do navegador para o Vortex</b><span class="hint">Com o Vortex fechado, o navegador baixa normalmente.</span></span><input type="checkbox" id="intercept"></label>
+      <div class="two">
+        <div><label for="min-size">Ignorar arquivos menores que (KB)</label><input id="min-size" type="number" min="0"></div>
+        <div><label for="image-min">Captura de imagens a partir de (KB)</label><input id="image-min" type="number" min="0"></div>
+      </div>
+      <label for="ignore-exts">Nunca enviar estas extensões</label>
+      <input id="ignore-exts" type="text" placeholder="ex.: torrent, ics">
+    </section>
+
+    <section>
+      <label for="port">Porta do Vortex</label>
+      <input id="port" type="number" min="1024" max="65535">
+    </section>
+
+    <div class="actions"><span id="message" class="message"></span><button id="save" class="primary">Salvar</button></div>
+  </main>
+  <script src="build.js"></script>
+  <script src="common.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

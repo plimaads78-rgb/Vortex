@@ -1,0 +1,391 @@
+"""Vídeos e áudios via yt-dlp: análise de qualidades e formatos, playlists e download."""
+import shutil
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import naming
+from .http_engine import DownloadError, DownloadStopped
+from .utils import resource_path, sanitize_filename
+
+VIDEO_CONTAINERS = ["mp4", "mkv", "webm"]
+AUDIO_CONTAINERS = ["mp3", "m4a", "opus"]
+QUALITY_LABELS = {"best": "Melhor disponível", "audio": "Somente áudio"}
+
+_extractors = None
+_ext_lock = threading.Lock()
+_probe_cache: dict[str, tuple[float, dict]] = {}
+PROBE_TTL = 600
+
+
+# ------------------------------------------------------------------ utilidades
+def host_of(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _extractor_classes():
+    global _extractors
+    with _ext_lock:
+        if _extractors is None:
+            from yt_dlp.extractor import gen_extractor_classes
+            _extractors = [ie for ie in gen_extractor_classes() if ie.ie_key() != "Generic"]
+    return _extractors
+
+
+def warm_up():
+    """Carrega a lista de sites suportados em segundo plano (deixa a 1ª detecção instantânea)."""
+    threading.Thread(target=lambda: is_supported("https://example.com/"), daemon=True).start()
+
+
+def is_supported(url: str) -> bool:
+    """True quando o yt-dlp tem um extrator específico para o link (YouTube, Vimeo, redes sociais e +1.800)."""
+    if not url.lower().startswith(("http://", "https://")):
+        return False
+    try:
+        return any(ie.suitable(url) for ie in _extractor_classes())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def find_ffmpeg(settings) -> str | None:
+    custom = (settings.get("ffmpeg_path") or "").strip().strip('"')
+    if custom:
+        p = Path(custom)
+        if p.is_dir():
+            p = p / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+        if p.exists():
+            return str(p)
+    return _find_tool("ffmpeg")
+
+
+def find_deno() -> str | None:
+    """Motor JavaScript exigido pelo yt-dlp para extrair vídeos do YouTube."""
+    return _find_tool("deno")
+
+
+def _find_tool(name: str) -> str | None:
+    exe = f"{name}.exe" if sys.platform == "win32" else name
+    for candidate in (Path(sys.executable).parent / exe, Path(sys.executable).parent / "bin" / exe,
+                      resource_path("bin") / exe):
+        if candidate.exists():
+            return str(candidate)
+    return shutil.which(name)
+
+
+def ytdlp_version() -> str | None:
+    try:
+        from yt_dlp.version import __version__
+        return __version__
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class _Logger:
+    def __init__(self):
+        self.errors: list[str] = []
+
+    def debug(self, msg):
+        pass
+
+    def info(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def error(self, msg):
+        self.errors.append(str(msg))
+
+
+def classify_error(text: str) -> tuple[str, str]:
+    """Converte erros do yt-dlp em (código, mensagem clara em português)."""
+    low = (text or "").lower()
+    if "drm" in low:
+        return "drm", "Este vídeo é protegido por DRM e não pode ser baixado."
+    if "unsupported url" in low:
+        return "unsupported", "Este site não foi reconhecido como site de vídeo."
+    if any(k in low for k in ("sign in", "login", "log in", "cookies", "private video", "age-restricted",
+                              "age restricted", "confirm you", "members-only", "premium")):
+        return "login", "O site pede login para este conteúdo."
+    if "ffmpeg" in low:
+        return "ffmpeg", "O FFmpeg é necessário para esta qualidade e não foi encontrado."
+    if "http error 429" in low or "too many requests" in low:
+        return "ratelimit", "O site limitou as requisições. Aguarde alguns minutos."
+    if "not available in your country" in low or "geo" in low and "restrict" in low:
+        return "geo", "Este vídeo não está disponível no seu país."
+    if "no video" in low or "no media" in low or "no formats" in low:
+        return "novideo", "Nenhum vídeo foi encontrado neste link."
+    if "unavailable" in low or "removed" in low or "deleted" in low or "404" in low:
+        return "unavailable", "O vídeo está indisponível ou foi removido."
+    if "403" in low or "forbidden" in low:
+        return "expired", "O site recusou o acesso (link expirado ou bloqueado)."
+    text = (text or "").replace("ERROR: ", "").strip()
+    return "generic", (text[:280] or "Falha ao baixar o vídeo.")
+
+
+def _base_options(settings, logger: _Logger, proxy: str = "") -> dict:
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "noplaylist": True,
+        "logger": logger,
+        "retries": 10,
+        "fragment_retries": 10,
+        "socket_timeout": 30,
+    }
+    deno = find_deno()
+    if deno:
+        opts["js_runtimes"] = {"deno": {"path": deno}}
+    ffmpeg = find_ffmpeg(settings)
+    if ffmpeg:
+        opts["ffmpeg_location"] = ffmpeg
+    browser = settings.get("cookies_browser") or "none"
+    if browser != "none":
+        opts["cookiesfrombrowser"] = (browser,)
+    cookie_file = (settings.get("cookies_file") or "").strip()
+    if cookie_file and Path(cookie_file).exists():
+        opts["cookiefile"] = cookie_file
+    if proxy:
+        opts["proxy"] = proxy
+        opts.pop("cookiesfrombrowser", None)   # cookies de outro navegador não vão para a rede Tor
+    return opts
+
+
+# ------------------------------------------------------------------ análise
+def _size(f: dict, duration: float) -> int:
+    size = f.get("filesize") or f.get("filesize_approx")
+    if not size and duration and f.get("tbr"):
+        size = f["tbr"] * 1000 / 8 * duration
+    return int(size or 0)
+
+
+def _thumb(info: dict) -> str:
+    if info.get("thumbnail"):
+        return info["thumbnail"]
+    thumbs = [t for t in (info.get("thumbnails") or []) if t.get("url")]
+    return thumbs[-1]["url"] if thumbs else ""
+
+
+def probe(url: str, settings, use_cache: bool = True, proxy: str = "") -> dict:
+    """Analisa o link e devolve título, miniatura, qualidades reais e tamanhos estimados."""
+    now = time.time()
+    if use_cache and url in _probe_cache and now - _probe_cache[url][0] < PROBE_TTL:
+        return _probe_cache[url][1]
+    try:
+        import yt_dlp
+    except ImportError as e:
+        raise DownloadError("O componente yt-dlp não está instalado.") from e
+
+    logger = _Logger()
+    opts = _base_options(settings, logger, proxy)
+    opts.update({"skip_download": True, "extract_flat": "in_playlist", "playlistend": 300})
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as e:  # noqa: BLE001
+        code, msg = classify_error(logger.errors[-1] if logger.errors else str(e))
+        err = DownloadError(msg)
+        err.code = code
+        raise err from e
+    if not info:
+        err = DownloadError("Nenhum vídeo foi encontrado neste link.")
+        err.code = "novideo"
+        raise err
+
+    base = {
+        "url": info.get("webpage_url") or url,
+        "title": info.get("title") or "",
+        "thumbnail": _thumb(info),
+        "site": info.get("extractor_key") or host_of(url),
+        "uploader": info.get("uploader") or info.get("channel") or "",
+    }
+
+    if info.get("_type") in ("playlist", "multi_video") or info.get("entries") is not None:
+        entries = []
+        for e in list(info.get("entries") or [])[:300]:
+            if not e:
+                continue
+            entry_url = e.get("webpage_url") or e.get("url")
+            if not entry_url:
+                continue
+            entries.append({"url": entry_url, "title": e.get("title") or entry_url,
+                            "duration": e.get("duration") or 0, "id": e.get("id") or "",
+                            "thumbnail": _thumb(e)})
+        result = {**base, "kind": "playlist", "count": len(entries), "entries": entries}
+        _probe_cache[url] = (now, result)
+        return result
+
+    duration = info.get("duration") or 0
+    formats = info.get("formats") or [info]
+    videos = [f for f in formats if f.get("vcodec") not in (None, "none") and (f.get("height") or 0) > 0]
+    audios = [f for f in formats if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
+    best_audio = max(audios, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
+    audio_size = _size(best_audio, duration) if best_audio else 0
+    has_ffmpeg = bool(find_ffmpeg(settings))
+
+    qualities = []
+    heights = sorted({f["height"] for f in videos if f["height"] >= 240}, reverse=True)[:7]
+    for h in heights:
+        candidates = [f for f in videos if f["height"] == h]
+        if not has_ffmpeg:
+            candidates = [f for f in candidates if f.get("acodec") not in (None, "none")] or candidates
+        top = max(candidates, key=lambda f: f.get("tbr") or 0)
+        size = _size(top, duration)
+        if top.get("acodec") in (None, "none"):
+            size += audio_size
+        qualities.append({"id": str(h), "label": f"{h}p", "height": h, "size": size,
+                          "fps": int(top.get("fps") or 0)})
+    if qualities:
+        qualities.insert(0, {**qualities[0], "id": "best", "label": QUALITY_LABELS["best"]})
+    elif not audios or [f for f in formats if f.get("vcodec") not in (None, "none")]:
+        qualities.append({"id": "best", "label": QUALITY_LABELS["best"], "height": 0,
+                          "size": _size(formats[-1], duration), "fps": 0})
+    if audios or qualities:
+        qualities.append({"id": "audio", "label": QUALITY_LABELS["audio"], "height": 0,
+                          "size": audio_size or (qualities[-1]["size"] if qualities else 0), "fps": 0})
+
+    result = {**base, "kind": "video", "id": info.get("id") or "", "duration": duration,
+              "qualities": qualities, "video_containers": VIDEO_CONTAINERS,
+              "audio_containers": AUDIO_CONTAINERS, "ffmpeg": has_ffmpeg}
+    _probe_cache[url] = (now, result)
+    return result
+
+
+# ------------------------------------------------------------------ download
+def format_options(quality: str, container: str, has_ffmpeg: bool) -> dict:
+    quality = quality or "best"
+    if quality == "audio":
+        container = container if container in AUDIO_CONTAINERS else "mp3"
+        if not has_ffmpeg:
+            return {"format": "ba[ext=m4a]/ba/b"}
+        return {"format": "ba/b", "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": container,
+                                                      "preferredquality": "192"}]}
+    container = container if container in VIDEO_CONTAINERS else "mp4"
+    limit = "" if quality == "best" else f"[height<={int(quality)}]"
+    if not has_ffmpeg:
+        return {"format": f"b{limit}[ext={container}]/b{limit}/b"}
+    opts = {"format": f"bv*{limit}+ba/b{limit}/b"}
+    if container == "mp4":
+        opts["format_sort"] = ["res", "fps", "vcodec:h264", "acodec:m4a"]
+        opts["merge_output_format"] = "mp4/mkv"
+        opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
+    elif container == "webm":
+        opts["format"] = f"bv*{limit}[ext=webm]+ba[ext=webm]/bv*{limit}+ba/b{limit}/b"
+        opts["merge_output_format"] = "webm/mkv"
+    else:
+        opts["merge_output_format"] = "mkv"
+        opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mkv"}]
+    return opts
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class VideoDownloader:
+    def __init__(self, item, settings, stop_event: threading.Event, rate_fn):
+        self.item = item
+        self.settings = settings
+        self.stop = stop_event
+        self.rate_fn = rate_fn
+        self.final: str | None = None
+        self.completed_bytes = 0
+        self.info: dict = {}
+        self.nice_name = ""
+
+    def _options(self, tmp: Path, logger: _Logger) -> dict:
+        opts = _base_options(self.settings, logger, getattr(self.item, "proxy", ""))
+        opts.update({
+            "paths": {"home": str(tmp), "temp": str(tmp)},
+            "outtmpl": {"default": "%(title).120B [%(id)s].%(ext)s"},
+            "updatetime": False,          # o Vortex carimba a data correta ao concluir
+            "continuedl": True,
+            "windowsfilenames": True,
+            "concurrent_fragment_downloads": max(1, min(int(self.item.connections or 4), 8)),
+            "progress_hooks": [self._hook],
+            "post_hooks": [self._post],
+        })
+        opts.update(format_options(self.item.video_quality, self.item.container,
+                                   bool(opts.get("ffmpeg_location"))))
+        rate = self.rate_fn()
+        if rate:
+            opts["ratelimit"] = rate
+        return opts
+
+    def _hook(self, d: dict):
+        if self.stop.is_set():
+            raise _Cancelled()
+        info = d.get("info_dict") or {}
+        if info and not self.info:
+            self.info = info
+            try:
+                self.nice_name = naming.build(info, self.item.page_url or self.item.url,
+                                              getattr(self.item, "page_title", ""))
+            except Exception:  # noqa: BLE001
+                self.nice_name = ""
+            if self.nice_name:
+                self.item.title = self.nice_name
+        if info.get("title") and not self.item.title:
+            self.item.title = info["title"]
+        if not self.item.thumbnail:
+            self.item.thumbnail = _thumb(info)
+        status = d.get("status")
+        if status == "downloading":
+            done = d.get("downloaded_bytes") or 0
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            self.item.downloaded = int(self.completed_bytes + done)
+            self.item.total = int(self.completed_bytes + total) if total else 0
+            self.item.detail = ""
+        elif status == "finished":
+            self.completed_bytes += d.get("total_bytes") or d.get("downloaded_bytes") or 0
+            self.item.detail = "Finalizando…"
+
+    def _post(self, filename: str):
+        self.final = filename
+
+    def run(self) -> Path:
+        try:
+            import yt_dlp
+        except ImportError as e:
+            raise DownloadError("O componente yt-dlp não está instalado.") from e
+
+        tmp = Path(self.item.temp_dir)
+        tmp.mkdir(parents=True, exist_ok=True)
+        logger = _Logger()
+        self.item.detail = "Analisando link…"
+        try:
+            with yt_dlp.YoutubeDL(self._options(tmp, logger)) as ydl:
+                ydl.download([self.item.url])
+        except Exception as e:  # noqa: BLE001
+            if self.stop.is_set():
+                raise DownloadStopped() from e
+            code, msg = classify_error(logger.errors[-1] if logger.errors else str(e))
+            err = DownloadError(msg)
+            err.code = code
+            raise err from e
+        if self.stop.is_set():
+            raise DownloadStopped()
+
+        path = Path(self.final) if self.final else None
+        if not path or not path.exists():
+            files = [p for p in tmp.iterdir() if p.is_file() and p.suffix not in (".part", ".ytdl")]
+            if not files:
+                code, msg = classify_error(logger.errors[-1] if logger.errors else "")
+                err = DownloadError(msg)
+                err.code = code
+                raise err
+            path = max(files, key=lambda p: p.stat().st_mtime)
+        self.item.detail = ""
+        size = path.stat().st_size
+        self.item.total = self.item.downloaded = size
+        if self.item.filename_locked:
+            self.item.filename = sanitize_filename(Path(self.item.filename).stem + path.suffix)
+        elif self.nice_name:
+            self.item.filename = sanitize_filename(self.nice_name + path.suffix)
+        else:
+            self.item.filename = sanitize_filename(path.name)
+        return path

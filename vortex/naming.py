@@ -1,0 +1,160 @@
+"""Nomes dos arquivos baixados.
+
+- Redes sociais (X, Instagram, TikTok, Facebook, Threads, Reddit…): "@autor - resumo da publicação #tags".
+- YouTube e os demais sites: o título do vídeo ou da página.
+- Repetições viram "nome (2).mp4" no momento de salvar (feito pelo gerenciador).
+"""
+import re
+import unicodedata
+from urllib.parse import urlparse
+
+SOCIAL_HOSTS = (
+    "x.com", "twitter.com", "instagram.com", "tiktok.com", "facebook.com", "fb.watch", "threads.net", "threads.com",
+    "reddit.com", "redd.it", "kwai.com", "pinterest.com", "bsky.app", "tumblr.com", "snapchat.com", "linkedin.com",
+)
+SOCIAL_EXTRACTORS = ("twitter", "instagram", "tiktok", "facebook", "threads", "reddit", "kwai", "pinterest",
+                     "bluesky", "tumblr", "snapchat", "linkedin")
+
+SUMMARY_MAX = 60      # caracteres do resumo
+NAME_MAX = 120        # nome inteiro, sem a extensão
+
+_URL = re.compile(r"https?://\S+|www\.\S+", re.I)
+_TAG = re.compile(r"(?<![\w&])#(\w[\wÀ-ɏ]*)", re.U)
+_MENTION_PREFIX = re.compile(r"^(?:@\w+[\s,]*)+")
+_SPACES = re.compile(r"\s+")
+_GENERIC = re.compile(r"^(?:page|index|video|watch|embed|player|videoplayback|download|media|file|untitled|sem título)"
+                      r"(?:\s*\(\d+\))?$", re.I)
+_SITE_SUFFIX = re.compile(r"\s*[|\-–—·:]\s*[^|\-–—·:]{2,40}$")
+
+
+def win_safe(name: str) -> str:
+    """Remove o que o Windows não aceita em nomes, sem trocar por "_" (fica mais legível)."""
+    name = name.replace(":", " -").replace("/", "-").replace("\\", "-").replace("|", "-")
+    name = re.sub(r'[<>"?*\x00-\x1f]', "", name)
+    return _SPACES.sub(" ", name).strip(" .")
+
+
+def host_of(url: str) -> str:
+    try:
+        return (urlparse(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def is_social(url: str = "", extractor: str = "") -> bool:
+    host = host_of(url)
+    if host and any(host == h or host.endswith("." + h) for h in SOCIAL_HOSTS):
+        return True
+    ex = (extractor or "").lower()
+    return any(ex.startswith(s) for s in SOCIAL_EXTRACTORS)
+
+
+def _clean(text: str) -> str:
+    text = unicodedata.normalize("NFC", str(text or ""))
+    text = "".join(ch for ch in text if unicodedata.category(ch)[0] != "C" or ch in "\n\t")
+    return _SPACES.sub(" ", text).strip()
+
+
+def _cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit + 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > limit * 0.55 else text[:limit]).rstrip(" ,.;:-–—")
+
+
+def looks_generic(title: str, video_id: str = "") -> bool:
+    """Títulos que não dizem nada: vazios, "embed", "video", ou só o código do vídeo."""
+    t = _clean(title)
+    if not t or _GENERIC.match(t):
+        return True
+    if video_id and t.replace(" ", "") in (video_id, f"[{video_id}]"):
+        return True
+    # códigos aleatórios (ex.: "IsaKFeQnhEW70CX3", "isSTwO8rlEX6i-eP"): uma palavra só, letras e números misturados
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{10,}", t)) and bool(re.search(r"\d", t)) and bool(re.search(r"[a-z]", t)) \
+        and bool(re.search(r"[A-Z]", t))
+
+
+def clean_page_title(page_title: str) -> str:
+    """Tira o nome do site do fim do título da aba ("Aula 3 - MeuSite.com" → "Aula 3")."""
+    t = _clean(page_title)
+    for _ in range(2):
+        m = _SITE_SUFFIX.search(t)
+        if not m or len(t) - len(m.group(0)) < 8:
+            break
+        tail = m.group(0).strip(" |-–—·:").lower()
+        if re.search(r"\.(com|io|net|org|tv|br|to|me|cc)\b|tube|hub|youtube|vimeo|"
+                     r"assistir|online|hd\b|grátis|gratis|watch|free", tail):
+            t = t[:m.start()].strip()
+        else:
+            break
+    return t
+
+
+def social_name(info: dict) -> str:
+    handle = str(info.get("uploader_id") or "").strip().lstrip("@")
+    author = f"@{handle}" if handle and not re.fullmatch(r"\d+", handle) else _clean(info.get("uploader") or "")
+    if not author:
+        author = _clean(info.get("channel") or "") or "autor desconhecido"
+    text = _clean(info.get("description") or "")
+    title = _clean(info.get("title") or "")
+    if not text:
+        # O X monta o título como "Nome - texto"; o Instagram como "Video by fulano".
+        text = re.sub(r"^(video|reel|post) by \S+$", "", title, flags=re.I)
+        uploader = _clean(info.get("uploader") or "")
+        if uploader and text.lower().startswith(uploader.lower() + " - "):
+            text = text[len(uploader) + 3:]
+    tags = []
+    for t in _TAG.findall(text):
+        if t.lower() not in (x.lower() for x in tags):
+            tags.append(t)
+    for t in info.get("tags") or []:
+        t = re.sub(r"\W+", "", str(t))
+        if t and t.lower() not in (x.lower() for x in tags):
+            tags.append(t)
+    summary = _URL.sub("", text)
+    summary = _TAG.sub("", summary)
+    summary = _MENTION_PREFIX.sub("", _clean(summary))
+    summary = _clean(summary.split("\n")[0])
+    summary = _cut(summary, SUMMARY_MAX)
+    name = author + (f" - {summary}" if summary else "")
+    for t in tags:
+        piece = f" #{t}"
+        if len(name) + len(piece) > NAME_MAX:
+            break
+        name += piece
+    if name == author:
+        vid = str(info.get("id") or "").strip()
+        name = f"{author} - {vid}" if vid else author
+    return name
+
+
+def page_name(info: dict, page_title: str = "") -> str:
+    title = _clean(info.get("title") or "")
+    if looks_generic(title, str(info.get("id") or "")):
+        alt = clean_page_title(page_title)
+        if alt and not looks_generic(alt):
+            title = alt
+    return _cut(title, NAME_MAX) if title else ""
+
+
+def build(info: dict, page_url: str = "", page_title: str = "") -> str:
+    """Nome final (sem extensão) para um vídeo/áudio; "" quando não há o que usar."""
+    url = str(info.get("webpage_url") or info.get("original_url") or "") or page_url
+    if is_social(url, str(info.get("extractor_key") or info.get("extractor") or "")) or is_social(page_url):
+        return win_safe(social_name(info))
+    return win_safe(page_name(info, page_title))
+
+
+def for_direct_file(current: str, page_title: str) -> str:
+    """Arquivos diretos com nome sem sentido ("videoplayback", "embed") ganham o título da página."""
+    stem, dot, ext = current.rpartition(".")
+    if not dot:
+        stem, ext = current, ""
+    if not looks_generic(stem):
+        return current
+    alt = clean_page_title(page_title)
+    if not alt or looks_generic(alt):
+        return current
+    alt = win_safe(_cut(alt, NAME_MAX))
+    return f"{alt}.{ext}" if ext else alt

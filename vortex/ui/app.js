@@ -1,0 +1,1378 @@
+"use strict";
+/* Vortex — interface. Fala com o Python por window.pywebview.api (ou um simulador em ?mock). */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const I = {
+  play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5l13 7.5-13 7.5z"/></svg>',
+  pause: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/></svg>',
+  folder: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M3 18.5V6h6.5l2 2.5H21v10z"/></svg>',
+  open: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg>',
+  more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  close: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+  warn: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3 2 20h20L12 3zM12 10v4M12 17.5v.5"/></svg>',
+  star: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>',
+  clock: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  link: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>',
+  expand: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
+  grip: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+};
+
+const S = {
+  api: null, items: [], byId: new Map(), stats: {}, lastEvent: 0, filter: "all", groupBy: "date", search: "",
+  selected: null, info: { categories: [] }, settings: {}, limit: {}, engine: {}, game: false, schedule: {},
+  folder: "", paired: false, rows: new Map(), groups: new Map(), heroKey: "", drawerKey: "", modal: null, ready: false,
+};
+
+/* ------------------------------------------------------------ formatação (pt-BR) */
+const num = (v, d = 1) => v.toFixed(d).replace(".", ",");
+function fmtSize(n) {
+  if (!n || n <= 0) return "—";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return i === 0 ? `${Math.round(n)} B` : `${num(n, n < 10 ? 2 : 1)} ${u[i]}`;
+}
+const fmtSpeed = (b) => (!b || b < 1 ? "" : `${fmtSize(b)}/s`);
+function speedParts(b) {
+  if (!b || b < 1) return ["0", "B/s"];
+  const [v, u] = fmtSize(b).split(" "); return [v, `${u}/s`];
+}
+function fmtEta(s, long = false) {
+  if (s == null || s < 0 || s > 99 * 3600) return "";
+  s = Math.round(s);
+  if (s < 60) return long ? `faltam ${s} s` : `${s}s`;
+  if (s < 3600) return long ? `faltam ${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return long ? `faltam ${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
+function fmtDur(s) {
+  if (!s) return "";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+}
+function fmtTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000), now = new Date();
+  const hm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return hm;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `ontem ${hm}`;
+  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) + ` ${hm}`;
+}
+function dayGroup(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(now) - start(d)) / 86400000);
+  if (diff <= 0) return "HOJE"; if (diff === 1) return "ONTEM"; if (diff < 7) return "ESTA SEMANA"; return "ANTERIORES";
+}
+const ext = (name) => ((name || "").match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toUpperCase();
+const isUrl = (t) => /^https?:\/\/\S+$/i.test((t || "").trim());
+
+/* ------------------------------------------------------------ chamadas ao Python */
+const READ_ONLY = new Set(["state", "info", "settings_get", "probe", "mini_state", "set_focus"]);
+async function call(name, ...args) {
+  try {
+    const r = await S.api[name](...args);
+    if (!READ_ONLY.has(name)) soon();
+    return r;
+  } catch (e) { console.error(name, e); toast({ kind: "err", title: "Algo deu errado", text: String(e?.message || e) }); return null; }
+}
+
+/* ------------------------------------------------------------ inicialização */
+function boot(api) {
+  if (S.api) return;
+  S.api = api;
+  Promise.all([call("info"), call("settings_get")]).then(([info, settings]) => {
+    S.info = info || S.info; S.settings = settings || {};
+    S.groupBy = S.settings.group_by || "date"; S.paired = !!S.settings.extension_paired;
+    applyLook();
+    S.ready = true; bindStatic(); tick();
+    if (S.info.intent && S.info.intent.open === "browsers") openBrowsers(S.info.intent.focus || "");
+    else if (S.info.firstRun) openSetup();
+    else if (S.info.updatedFrom) { openNews(); if (!S.info.browsersAsked) setTimeout(() => openBrowsers(), 400); }
+    else if (!S.info.browsersAsked) openBrowsers();
+  });
+}
+function applyLook() { document.body.classList.toggle("lite", !!S.settings.lite_effects); }
+window.addEventListener("pywebviewready", () => boot(window.pywebview.api));
+if (new URLSearchParams(location.search).has("mock")) {
+  const s = document.createElement("script"); s.src = "dev/mock.js"; s.onload = () => boot(window.VortexMock); document.head.append(s);
+}
+
+/* Atualização: rápida só enquanto há downloads e a janela está à vista; a lista só é redesenhada quando muda. */
+async function tick() {
+  if (S.ticking) return;
+  S.ticking = true;
+  const st = await call("state", S.lastEvent, S.sig || "");
+  if (st) apply(st);
+  S.ticking = false;
+  const busy = (S.stats?.active || 0) > 0;
+  clearTimeout(S.timer);
+  S.timer = setTimeout(tick, document.hidden ? 3000 : busy ? 500 : 1200);
+}
+function soon() { clearTimeout(S.timer); S.timer = setTimeout(tick, 80); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.ready) soon(); });
+
+function apply(st) {
+  const listChanged = Array.isArray(st.items);
+  if (listChanged) { S.items = st.items; S.byId = new Map(st.items.map((i) => [i.id, i])); S.sig = st.sig; }
+  const metaKey = JSON.stringify([st.stats, st.limit, st.game, st.schedule, st.folder, st.engine, st.update]);
+  const metaChanged = metaKey !== S.metaKey; S.metaKey = metaKey;
+  S.stats = st.stats; S.limit = st.limit; S.game = st.game; S.schedule = st.schedule; S.folder = st.folder; S.engine = st.engine || {}; S.update = st.update || null;
+  for (const ev of st.events) { S.lastEvent = Math.max(S.lastEvent, ev.id); onEvent(ev); S.dirty = true; }
+  if (S.selected && !S.byId.has(S.selected)) S.selected = null;
+  if (listChanged || S.dirty) { renderNav(); renderList(); renderDrawer(); }
+  if (listChanged || metaChanged || S.dirty) { renderTop(); renderHero(); renderStatus(); }
+  S.dirty = false;
+}
+
+/* ------------------------------------------------------------ navegação lateral */
+const FILTERS = [
+  ["all", "Todos", ""], ["downloading", "Baixando", "red"], ["queue", "Na fila", ""], ["scheduled", "Agendados", ""],
+  ["completed", "Concluídos", "white"], ["error", "Com erro", "amber"],
+];
+function matches(it, f) {
+  if (f === "all") return true;
+  if (f === "queue") return it.status === "queued" || it.status === "paused";
+  if (f.startsWith("cat:")) return it.category === f.slice(4);
+  return it.status === f;
+}
+function renderNav() {
+  // uma passada só pela lista (antes: uma por filtro e por categoria)
+  const counts = { all: S.items.length }, byCat = {};
+  for (const i of S.items) {
+    const k = i.status === "queued" || i.status === "paused" ? "queue" : i.status;
+    counts[k] = (counts[k] || 0) + 1; byCat[i.category] = (byCat[i.category] || 0) + 1;
+  }
+  const catCounts = (S.info.categories || []).map((c) => byCat[c] || 0);
+  const navKey = JSON.stringify([counts, catCounts, S.filter, S.paired, S.info.categories]);
+  if (navKey === S.navKey) return;   // nada mudou: não refaz a barra lateral (evita repintar o vidro)
+  S.navKey = navKey;
+  $("#nav-status").innerHTML = FILTERS.map(([k, label, dot]) => `
+    <button class="nav-item" type="button" data-f="${k}" aria-current="${S.filter === k}">
+      ${dot ? `<span class="dot ${dot}"></span>` : ""}<span>${label}</span><span class="count">${counts[k] || ""}</span></button>`).join("");
+  const cats = S.info.categories || [];
+  $("#nav-cats").innerHTML = cats.map((c) => {
+    const n = byCat[c] || 0;
+    return `<button class="nav-item" type="button" data-f="cat:${esc(c)}" aria-current="${S.filter === "cat:" + c}"><span>${esc(c)}</span><span class="count">${n || ""}</span></button>`;
+  }).join("");
+  const conn = $("#conn"); conn.classList.toggle("on", S.paired);
+  $("#conn-label").textContent = S.paired ? "Extensão conectada" : "Conectar o navegador";
+  placeNavIndicators();
+}
+/* Marcador laranja que desliza até o filtro/categoria ativo (com degradê em movimento). */
+function placeNavIndicators() {
+  for (const [nav, ind] of [["#nav-status", "#ind-status"], ["#nav-cats", "#ind-cats"]]) {
+    const n = $(nav), el = $(ind); if (!n || !el) continue;
+    const act = n.querySelector('[aria-current="true"]');
+    el.classList.toggle("on", !!act);
+    if (act) { el.style.transform = `translateY(${act.offsetTop}px)`; el.style.height = `${act.offsetHeight}px`; }
+  }
+}
+
+function renderTop() {
+  const st = S.stats || {};
+  const f = FILTERS.find(([k]) => k === S.filter);
+  $("#view-title").textContent = f ? (S.filter === "all" ? "Downloads" : f[1]) : S.filter.slice(4);
+  const parts = [`${st.active || 0} ${st.active === 1 ? "ativo" : "ativos"}`, `${st.queued || 0} na fila`];
+  if (st.speed > 1) parts.push(fmtSpeed(st.speed));
+  $("#view-sub").textContent = parts.join(" · ");
+  const busy = S.items.some((i) => ["downloading", "queued", "scheduled"].includes(i.status));
+  const btn = $("#toggle-all"); btn.textContent = busy ? "Pausar tudo" : "Retomar tudo"; btn.dataset.mode = busy ? "pause" : "start";
+  btn.disabled = !S.items.some((i) => i.status !== "completed");
+  $$("#group-by button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.g === S.groupBy));
+  $("#group-by").hidden = S.filter === "queue";
+  $("#clear-done").hidden = !S.items.some((i) => i.status === "completed");
+  $("#list-title").textContent = S.filter === "queue" ? "ARRASTE PARA REORDENAR A FILA" : "DOWNLOADS";
+}
+
+/* ------------------------------------------------------------ destaque */
+function focusItem() {
+  const sel = S.selected && S.byId.get(S.selected);
+  if (sel && sel.status === "downloading") return sel;
+  return S.items.filter((i) => i.status === "downloading").sort((a, b) => b.speed - a.speed)[0] || null;
+}
+function renderHero() {
+  const hero = $("#hero"), it = focusItem();
+  const key = it ? `a:${it.id}` : `idle:${S.paired}`;
+  if (key !== S.heroKey) {
+    S.heroKey = key; hero.classList.toggle("idle", !it);
+    hero.innerHTML = it ? heroActiveHTML(it) : heroIdleHTML();
+  }
+  if (!it) return;
+  const [v, u] = speedParts(it.speed);
+  const ht = $("#h-title"); if (ht && ht.textContent !== it.name) ht.textContent = it.name;
+  $("#h-speed").innerHTML = `${v} <small>${u}</small>`;
+  const pct = it.total ? `${num(it.progress * 100)}%` : fmtSize(it.downloaded);
+  $("#h-meta").textContent = [pct, fmtEta(it.eta, true) || it.detail].filter(Boolean).join(" · ");
+  $("#h-sub").textContent = [it.kind === "video" ? qualityLabel(it) : "", it.total ? `${fmtSize(it.downloaded)} de ${fmtSize(it.total)}` : "", it.category].filter(Boolean).join(" · ");
+  const conns = $("#h-conns");
+  if (it.segments && it.segments.length) {
+    const sorted = [...it.segments].sort((a, b) => a.from - b.from);
+    conns.innerHTML = sorted.slice(0, 32).map((s) => `<i style="flex:${Math.max(s.size, 0.01)}"><b style="width:${(s.done * 100).toFixed(1)}%"></b></i>`).join("");
+    $("#h-conns-label").textContent = `${sorted.filter((s) => s.done < 1).length || sorted.length} conexões`;
+    $("#h-conns-note").textContent = sorted.length > it.connections ? "dividindo as partes lentas" : "";
+  } else {
+    conns.innerHTML = `<i style="flex:1"><b style="width:${(it.progress * 100).toFixed(1)}%"></b></i>`;
+    $("#h-conns-label").textContent = it.kind === "video" ? "vídeo e áudio em fragmentos paralelos" : "1 conexão";
+    $("#h-conns-note").textContent = "";
+  }
+}
+function heroActiveHTML(it) {
+  const thumb = it.thumbnail ? `<div class="thumb-bg" style="background-image:url('${esc(it.thumbnail)}')"></div>` : "";
+  return `<div class="glow"></div><div class="flutes"></div>${thumb}<div class="fade"></div>
+  <div class="hero-body">
+    <div class="hero-left"><span class="tag">BAIXANDO · ${it.kind === "video" ? "VÍDEO" : "ARQUIVO"}${S.stats.active > 1 ? ` · ${S.stats.active} ATIVOS` : ""}</span>
+      <div><div class="big" id="h-speed"></div><div class="hero-meta" id="h-meta"></div></div></div>
+    <div class="hero-right">
+      <div><div class="hero-title" id="h-title">${esc(it.name)}</div><div class="hero-sub" id="h-sub"></div></div>
+      <div><div class="conns-head"><span id="h-conns-label"></span><span id="h-conns-note"></span></div>
+        <div class="conns" id="h-conns"></div>
+        <div class="hero-actions"><button class="btn sm" type="button" data-act="pause" data-id="${it.id}">${I.pause} Pausar</button>
+        <button class="btn sm" type="button" data-act="select" data-id="${it.id}">Detalhes</button></div></div>
+    </div></div>`;
+}
+function heroIdleHTML() {
+  return `<div class="glow"></div><div class="flutes"></div><div class="fade"></div>
+  <div class="hero-body">
+    <div class="hero-left"><span class="tag">PRONTO</span>
+      <div><div class="big">Cole um link<br>e o Vortex cuida do resto.</div></div></div>
+    <div class="hero-right"><div class="drop">
+      <div>Arraste um link para cá, pressione <kbd>Ctrl V</kbd> ou use o botão sobre os vídeos no navegador.</div>
+      <div style="display:flex;gap:8px"><button class="btn sm primary" type="button" data-act="add">Novo download</button>
+      ${S.paired ? "" : `<button class="btn sm" type="button" data-act="setup">Conectar o navegador</button>`}</div></div></div>
+  </div>`;
+}
+function qualityLabel(it) {
+  if (!it.quality) return "";
+  const q = it.quality === "audio" ? "Áudio" : it.quality === "best" ? "Melhor qualidade" : `${it.quality}p`;
+  return `${q}${it.container ? " · " + it.container.toUpperCase() : ""}`;
+}
+
+/* ------------------------------------------------------------ lista */
+/* Colunas escolhidas pelo usuário (Exibição › Colunas). "name" é fixa; o resto some sozinho, pela prioridade,
+   quando a janela fica estreita. */
+const STATUS_ORDER = { downloading: 0, queued: 1, paused: 2, scheduled: 3, error: 4, completed: 5 };
+const fmtOf = (i) => (i.convert === "gif" ? "GIF" : ext(i.name) || (i.container || "").toUpperCase() || (i.kind === "video" ? "VÍDEO" : "—"));
+const elapsedOf = (i) => (i.started ? Math.max(0, (i.status === "completed" ? i.completed : i.status === "downloading" ? Date.now() / 1000 : 0) - i.started) : 0);
+const COLS = {
+  name: { label: "Nome", w: "minmax(220px, 1fr)", min: 220, sort: (i) => i.name.toLowerCase() },
+  format: { label: "Formato", w: "70px", sort: fmtOf },
+  size: { label: "Tamanho", w: "150px", sort: (i) => i.total || i.downloaded, cls: "rt" },
+  progress: { label: "Progresso", w: "minmax(130px, 170px)", min: 130, sort: (i) => i.progress },
+  speed: { label: "Velocidade", w: "104px", sort: (i) => i.speed, cls: "rt" },
+  status: { label: "Status", w: "132px", sort: (i) => STATUS_ORDER[i.status] ?? 9 },
+  queue: { label: "Fila", w: "54px", sort: (i) => i.queuePos || 1e9, cls: "ctr" },
+  started: { label: "Início", w: "96px", sort: (i) => i.started || 0 },
+  finished: { label: "Fim", w: "96px", sort: (i) => i.completed || 0 },
+  elapsed: { label: "Duração", w: "86px", sort: elapsedOf, cls: "rt" },
+  added: { label: "Adicionado", w: "96px", sort: (i) => i.created || 0 },
+  site: { label: "Site", w: "132px", sort: (i) => i.site || "" },
+  quality: { label: "Qualidade", w: "126px", sort: (i) => i.quality || "" },
+  folder: { label: "Pasta", w: "minmax(150px, .7fr)", min: 150, sort: (i) => i.path || "" },
+};
+const COL_DROP_ORDER = ["folder", "added", "site", "quality", "elapsed", "queue", "format", "started", "finished", "speed", "size", "progress", "status"];
+const DEFAULT_COLS = ["size", "progress", "speed", "status", "started", "finished"];
+const DENSITY_THUMB = { compact: 40, comfortable: 64, large: 136 };
+function listPrefs() {
+  const st = S.settings || {};
+  return {
+    cols: (Array.isArray(st.list_columns) ? st.list_columns : DEFAULT_COLS).filter((c) => COLS[c] && c !== "name"),
+    density: ["compact", "comfortable", "large"].includes(st.list_density) ? st.list_density : "comfortable",
+    thumb: Number.isFinite(+st.list_thumb) ? Math.max(0, Math.min(220, +st.list_thumb)) : 64,
+    details: st.list_details !== false,
+    view: st.list_view === "grid" ? "grid" : "list",
+    tile: Number.isFinite(+st.grid_size) ? Math.max(120, Math.min(380, +st.grid_size)) : 210,
+    sort: st.list_sort && COLS[st.list_sort.key] || (st.list_sort && st.list_sort.key === "added") ? st.list_sort : { key: "added", dir: "desc" },
+  };
+}
+function colWidth(c) { const w = COLS[c].w; return COLS[c].min || parseInt(w, 10) || 100; }
+/* Calcula quais colunas cabem na largura atual da lista. */
+function fitColumns() {
+  const P = listPrefs(), box = $("#list");
+  if (P.view === "grid") {
+    const key = JSON.stringify(["grid", P.tile, P.details]);
+    const hint = $("#cols-hint"); if (hint) hint.hidden = true;
+    if (key === S.colKey) return false;
+    S.colKey = key; S.cols = []; S.rows.clear();
+    box.dataset.view = "grid"; box.dataset.details = P.details ? "on" : "off"; delete box.dataset.density;
+    box.style.setProperty("--tile-w", `${P.tile}px`);
+    return true;
+  }
+  box.dataset.view = "list";
+  const avail = (box.clientWidth || 1000) - 20 - (P.thumb ? P.thumb + 14 : 0);
+  let cols = P.cols.slice();
+  const total = () => COLS.name.min + cols.reduce((n, c) => n + colWidth(c) + 14, 0);
+  for (const c of COL_DROP_ORDER) { if (total() <= avail) break; cols = cols.filter((x) => x !== c); }
+  const hidden = P.cols.filter((c) => !cols.includes(c));
+  const hint = $("#cols-hint");
+  if (hint) {
+    hint.hidden = !hidden.length;
+    hint.textContent = `${hidden.length} ${hidden.length === 1 ? "coluna oculta" : "colunas ocultas"}`;
+    hint.title = `Sem espaço agora: ${hidden.map((c) => COLS[c].label).join(", ")}. Aumente a janela, feche os detalhes ou diminua a miniatura.`;
+  }
+  const key = JSON.stringify([cols, P.thumb, P.density, P.details]);
+  if (key !== S.colKey) {
+    S.colKey = key; S.cols = cols; S.rows.clear();
+    box.style.setProperty("--cols", [P.thumb ? "var(--thumb-w)" : "", COLS.name.w, ...cols.map((c) => COLS[c].w)].filter(Boolean).join(" "));
+    box.style.setProperty("--thumb-w", `${P.thumb}px`);
+    box.style.setProperty("--thumb-h", `${Math.max(24, Math.round(P.thumb * 9 / 16))}px`);
+    box.dataset.density = P.density; box.dataset.details = P.details ? "on" : "off"; box.dataset.thumbs = P.thumb ? "on" : "off";
+    return true;
+  }
+  return false;
+}
+function visibleItems() {
+  const q = S.search.toLowerCase();
+  let list = S.items.filter((i) => matches(i, S.filter) && (!q || i.name.toLowerCase().includes(q) || i.url.toLowerCase().includes(q) || (i.site || "").includes(q)));
+  if (S.filter === "queue") return list;
+  const { sort } = listPrefs();
+  if (sort.key === "added") return sort.dir === "asc" ? list : list.slice().reverse();
+  const f = COLS[sort.key].sort, dir = sort.dir === "asc" ? 1 : -1;
+  return list.slice().sort((a, b) => { const x = f(a), y = f(b); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
+}
+function groupKey(it) {
+  if (S.filter === "queue" || S.groupBy === "none" || listPrefs().sort.key !== "added") return "";
+  if (S.groupBy === "site") return (it.site || "outros").toUpperCase();
+  return dayGroup(it.created);
+}
+function headerEl() {
+  const P = listPrefs();
+  const key = JSON.stringify([S.cols, P.sort, P.thumb, S.filter]);
+  if (S.header && S.headerKey === key) return S.header;
+  const el = S.header || document.createElement("div");
+  el.className = "list-cols"; S.headerKey = key;
+  const sortable = S.filter !== "queue";
+  const cell = (c) => {
+    const on = P.sort.key === c;
+    return `<button type="button" class="hc ${COLS[c].cls || ""} ${on ? "on" : ""}" data-sort="${c}" ${sortable ? "" : "disabled"}>${COLS[c].label}${on ? `<i>${P.sort.dir === "asc" ? "↑" : "↓"}</i>` : ""}</button>`;
+  };
+  el.innerHTML = `${P.thumb ? "<span></span>" : ""}${cell("name")}${S.cols.map(cell).join("")}`;
+  S.header = el; return el;
+}
+function renderList() {
+  const box = $("#list");
+  fitColumns();
+  const items = visibleItems();
+  if (!items.length) {
+    S.rows.clear(); S.groups.clear();
+    const msg = S.search ? ["Nada encontrado", `Nenhum download corresponde a “${esc(S.search)}”.`]
+      : S.filter === "all" ? ["Nenhum download ainda", "Cole um link com Ctrl+V ou use o botão sobre os vídeos no navegador."]
+        : ["Nada por aqui", "Nenhum download nesta lista."];
+    box.innerHTML = `<div class="empty">${I.star}<h2>${msg[0]}</h2><div>${msg[1]}</div></div>`;
+    return;
+  }
+  const grid = listPrefs().view === "grid";
+  const counts = new Map(); for (const it of items) { const g = groupKey(it); counts.set(g, (counts.get(g) || 0) + 1); }
+  const wanted = grid ? [] : [headerEl()]; let last = null; const usedGroups = new Set();
+  for (const it of items) {
+    const g = groupKey(it);
+    if (g && g !== last) {
+      let el = S.groups.get(g);
+      if (!el) { el = document.createElement("div"); el.className = "group"; S.groups.set(g, el); }
+      const html = `${esc(g)} <span>${counts.get(g)}</span>`; if (el.innerHTML !== html) el.innerHTML = html;
+      wanted.push(el); usedGroups.add(g); last = g;
+    }
+    let row = S.rows.get(it.id);
+    if (!row) { row = grid ? makeTile(it) : makeRow(it); S.rows.set(it.id, row); }
+    grid ? updateTile(row, it) : updateRow(row, it); wanted.push(row);
+  }
+  const shown = new Set(items.map((i) => i.id));
+  for (const [id] of S.rows) if (!shown.has(id)) S.rows.delete(id);
+  for (const [g] of S.groups) if (!usedGroups.has(g)) S.groups.delete(g);
+  const current = [...box.children];
+  if (current.length !== wanted.length || current.some((el, i) => el !== wanted[i])) box.replaceChildren(...wanted);
+}
+function makeRow(it) {
+  const row = document.createElement("div");
+  row.className = "row"; row.dataset.id = it.id; row.setAttribute("role", "option"); row.tabIndex = -1;
+  const P = listPrefs();
+  row.innerHTML = `${P.thumb ? '<div class="thumb"></div>' : ""}<div class="name"><div class="n"></div><div class="m"></div></div>${S.cols.map((c) => `<div class="c c-${c} ${COLS[c].cls || ""}"></div>`).join("")}<div class="row-actions"></div>`;
+  row._cells = Object.fromEntries(S.cols.map((c) => [c, row.querySelector(`.c-${c}`)]));
+  if (row._cells.progress) row._cells.progress.innerHTML = '<div class="bar-line"><b></b></div><span class="pct"></span>';
+  if (row._cells.speed) row._cells.speed.innerHTML = '<span class="sp"></span><span class="eta"></span>';
+  return row;
+}
+function setText(el, v) { if (el && el.textContent !== v) el.textContent = v; }
+function updateRow(row, it) {
+  const r = row._v || (row._v = {}), C = row._cells;
+  row.setAttribute("aria-selected", S.selected === it.id); row.dataset.status = it.status;
+  const draggable = S.filter === "queue"; if (row.draggable !== draggable) row.draggable = draggable;
+  const th = row.querySelector(".thumb");
+  if (th && (r.thumb !== it.thumbnail || r.name !== it.name)) {
+    th.style.backgroundImage = it.thumbnail ? `url('${it.thumbnail.replace(/'/g, "%27")}')` : "";
+    th.textContent = it.thumbnail ? "" : (ext(it.name) || (it.kind === "video" ? "VÍDEO" : "ARQ"));
+    th.classList.toggle("playable", !!(it.media && /^(MP4|M4V|WEBM|MKV|MOV|MP3|M4A|OPUS|OGG|WAV|FLAC|GIF|JPG|JPEG|PNG|WEBP)$/.test(ext(it.name))));
+    r.thumb = it.thumbnail; r.name = it.name;
+  }
+  const nEl = row._n || (row._n = row.querySelector(".n")), mEl = row._m || (row._m = row.querySelector(".m"));
+  if (r.title !== it.name) { setText(nEl, it.name); nEl.title = it.name; r.title = it.name; }
+  const meta = [it.site, it.kind === "video" ? qualityLabel(it) : "", it.status === "scheduled" ? "agendado " + fmtTime(it.scheduled) : ""].filter(Boolean).join(" · ");
+  setText(mEl, meta || it.category);
+  if (C.format) setText(C.format, fmtOf(it));
+  if (C.size) setText(C.size, it.status === "completed" || !it.total ? fmtSize(it.total) : `${fmtSize(it.downloaded)} / ${fmtSize(it.total)}`);
+  if (C.progress) {
+    const pct = it.total || it.status === "completed" ? Math.round(it.progress * 100) : 0;
+    const b = C.progress.querySelector("b"); const w = `${(it.progress * 100).toFixed(1)}%`; if (b.style.width !== w) b.style.width = w;
+    setText(C.progress.querySelector(".pct"), it.total || it.status === "completed" ? `${pct}%` : "—");
+  }
+  if (C.speed) {
+    setText(C.speed.querySelector(".sp"), it.status === "downloading" ? (fmtSpeed(it.speed) || "…") : "—");
+    setText(C.speed.querySelector(".eta"), it.status === "downloading" ? fmtEta(it.eta) : "");
+  }
+  if (C.queue) setText(C.queue, it.queuePos ? `#${it.queuePos}` : "—");
+  if (C.started) setText(C.started, it.started ? fmtTime(it.started) : "—");
+  if (C.finished) setText(C.finished, it.completed ? fmtTime(it.completed) : "—");
+  if (C.elapsed) { const e = elapsedOf(it); setText(C.elapsed, e > 0 ? fmtDur(e) || "0:00" : "—"); }
+  if (C.added) setText(C.added, fmtTime(it.created));
+  if (C.site) setText(C.site, it.site || "—");
+  if (C.quality) setText(C.quality, it.kind === "video" ? qualityLabel(it) : "—");
+  if (C.folder) { const d = it.path ? it.path.replace(/[\\/][^\\/]*$/, "") : it.category; setText(C.folder, d || "—"); C.folder.title = d || ""; }
+  if (r.status !== it.status || r.detail !== it.detail || r.err !== it.errorCode || r.refresh !== it.refreshPending) {
+    r.status = it.status; r.detail = it.detail; r.err = it.errorCode; r.refresh = it.refreshPending;
+    const label = it.refreshPending ? "Aguardando link" : it.status === "downloading" && it.detail ? it.detail : it.statusLabel;
+    const icon = it.status === "completed" ? I.check : it.status === "paused" ? I.pause : it.status === "error" ? I.warn : it.status === "scheduled" ? I.clock : '<span class="dot"></span>';
+    if (C.status) C.status.innerHTML = `<span class="status st-${it.status}">${icon}${esc(label)}</span>`;
+    row.querySelector(".row-actions").innerHTML = rowActions(it);
+  }
+}
+
+/* ------------------------------------------------------------ grade de miniaturas (como o Explorer) */
+const PLAYABLE = /^(MP4|M4V|WEBM|MKV|MOV|MP3|M4A|OPUS|OGG|WAV|FLAC|GIF|JPG|JPEG|PNG|WEBP)$/;
+function makeTile(it) {
+  const t = document.createElement("div");
+  t.className = "row tile"; t.dataset.id = it.id; t.setAttribute("role", "option"); t.tabIndex = -1;
+  t.innerHTML = `<div class="thumb"><span class="t-ext"></span><span class="t-badge"></span><div class="t-bar"><b></b></div></div>
+    <div class="t-name"></div><div class="t-meta"></div><div class="row-actions"></div>`;
+  return t;
+}
+function updateTile(t, it) {
+  const r = t._v || (t._v = {});
+  t.setAttribute("aria-selected", S.selected === it.id); t.dataset.status = it.status;
+  const draggable = S.filter === "queue"; if (t.draggable !== draggable) t.draggable = draggable;
+  const th = t.querySelector(".thumb");
+  if (r.thumb !== it.thumbnail || r.name !== it.name) {
+    th.style.backgroundImage = it.thumbnail ? `url('${it.thumbnail.replace(/'/g, "%27")}')` : "";
+    th.classList.toggle("has-img", !!it.thumbnail);
+    setText(th.querySelector(".t-ext"), it.thumbnail ? "" : (ext(it.name) || (it.kind === "video" ? "VÍDEO" : "ARQ")));
+    th.classList.toggle("playable", !!(it.media && PLAYABLE.test(ext(it.name))));
+    r.thumb = it.thumbnail; r.name = it.name;
+  }
+  setText(t.querySelector(".t-name"), it.name); t.querySelector(".t-name").title = it.name;
+  const pct = it.total ? Math.round(it.progress * 100) : 0;
+  const meta = it.status === "downloading" ? [`${pct}%`, fmtSpeed(it.speed), fmtEta(it.eta)].filter(Boolean).join(" · ")
+    : it.status === "completed" ? [fmtSize(it.total), fmtTime(it.completed)].filter((x) => x && x !== "—").join(" · ")
+      : [it.statusLabel, it.total ? `${pct}%` : ""].filter(Boolean).join(" · ");
+  setText(t.querySelector(".t-meta"), meta);
+  const bar = t.querySelector(".t-bar"); bar.hidden = it.status === "completed" || !(it.total || it.status === "downloading");
+  const w = `${(it.progress * 100).toFixed(1)}%`; const b = bar.firstElementChild; if (b.style.width !== w) b.style.width = w;
+  if (r.status !== it.status || r.err !== it.errorCode) {
+    r.status = it.status; r.err = it.errorCode;
+    const icon = it.status === "completed" ? "" : it.status === "paused" ? I.pause : it.status === "error" ? I.warn : it.status === "scheduled" ? I.clock : it.status === "downloading" ? '<span class="dot"></span>' : "";
+    t.querySelector(".t-badge").innerHTML = icon ? `<span class="status st-${it.status}">${icon}</span>` : "";
+    t.querySelector(".row-actions").innerHTML = rowActions(it);
+  }
+}
+
+/* ------------------------------------------------------------ exibição da lista (densidade, miniatura, colunas) */
+let savePrefsTimer = 0;
+function syncViewMode() { const v = listPrefs().view; $$("#view-mode button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.vm === v)); }
+function setListPrefs(patch) {
+  Object.assign(S.settings, patch);
+  S.colKey = ""; S.headerKey = ""; renderList();
+  clearTimeout(savePrefsTimer); savePrefsTimer = setTimeout(() => S.api.settings_save(patch), 350);
+}
+function openViewMenu(anchor) {
+  if (S.viewMenu) { S.viewMenu.remove(); S.viewMenu = null; return; }
+  const P = listPrefs();
+  const el = document.createElement("div"); el.className = "popover view-menu"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Exibição da lista");
+  const extra = Object.keys(COLS).filter((c) => c !== "name");
+  if (P.view === "grid") {
+    el.innerHTML = `<div class="pv-sec"><div class="pv-label">MODO</div><div class="seg wide">${[["list", "Lista"], ["grid", "Grade"]].map(([k, l]) => `<button type="button" data-vm="${k}" aria-pressed="${P.view === k}">${l}</button>`).join("")}</div></div>
+      <div class="pv-sec"><div class="pv-label">TAMANHO DOS QUADROS <span class="mono" id="pv-tile">${P.tile} px</span></div><input type="range" min="120" max="380" step="10" value="${P.tile}" id="pv-tile-range" aria-label="Tamanho dos quadros"></div>
+      <div class="dim" style="font-size:11.5px">Passe o mouse sobre um vídeo concluído para ver a prévia no próprio quadro.</div>`;
+  } else el.innerHTML = `<div class="pv-sec"><div class="pv-label">MODO</div><div class="seg wide">${[["list", "Lista"], ["grid", "Grade"]].map(([k, l]) => `<button type="button" data-vm="${k}" aria-pressed="${P.view === k}">${l}</button>`).join("")}</div></div>
+    <div class="pv-sec"><div class="pv-label">DENSIDADE</div><div class="seg wide">${[["compact", "Compacta"], ["comfortable", "Confortável"], ["large", "Ampla"]].map(([k, l]) => `<button type="button" data-d="${k}" aria-pressed="${P.density === k}">${l}</button>`).join("")}</div></div>
+    <div class="pv-sec"><div class="pv-label">MINIATURA <span class="mono" id="pv-thumb">${P.thumb ? P.thumb + " px" : "oculta"}</span></div><input type="range" min="0" max="220" step="4" value="${P.thumb}" id="pv-range" aria-label="Tamanho da miniatura"></div>
+    <label class="pv-check"><input type="checkbox" id="pv-details" ${P.details ? "checked" : ""}>Mostrar detalhes abaixo do nome (site, qualidade)</label>
+    <div class="pv-sec"><div class="pv-label">COLUNAS</div><div class="pv-cols">${extra.map((c) => `<label class="pv-check"><input type="checkbox" data-col="${c}" ${P.cols.includes(c) ? "checked" : ""}>${COLS[c].label}</label>`).join("")}</div>
+    <div class="dim" style="font-size:11.5px;margin-top:6px">Em janelas estreitas, as menos importantes somem sozinhas.</div></div>
+    <div class="pv-foot"><button type="button" class="btn sm ghost" id="pv-reset">Restaurar padrão</button></div>`;
+  document.body.append(el);
+  const r = anchor.getBoundingClientRect();
+  el.style.top = `${r.bottom + 8}px`; el.style.left = `${Math.max(12, r.right - el.offsetWidth)}px`;
+  S.viewMenu = el;
+  el.addEventListener("click", (e) => {
+    const vm = e.target.closest("[data-vm]");
+    if (vm) { el.remove(); S.viewMenu = null; setListPrefs({ list_view: vm.dataset.vm }); syncViewMode(); return openViewMenu(anchor); }
+    const d = e.target.closest("[data-d]");
+    if (d) { $$("[data-d]", el).forEach((b) => b.setAttribute("aria-pressed", b === d)); const thumb = DENSITY_THUMB[d.dataset.d]; $("#pv-range", el).value = thumb; $("#pv-thumb", el).textContent = `${thumb} px`; setListPrefs({ list_density: d.dataset.d, list_thumb: thumb }); }
+    if (e.target.id === "pv-reset") { el.remove(); S.viewMenu = null; setListPrefs({ list_density: "comfortable", list_thumb: 64, list_details: true, list_columns: DEFAULT_COLS.slice(), list_sort: { key: "added", dir: "desc" } }); }
+  });
+  el.addEventListener("input", (e) => {
+    if (e.target.id === "pv-range") { const v = +e.target.value; $("#pv-thumb", el).textContent = v ? `${v} px` : "oculta"; setListPrefs({ list_thumb: v }); }
+    if (e.target.id === "pv-tile-range") { const v = +e.target.value; $("#pv-tile", el).textContent = `${v} px`; setListPrefs({ grid_size: v }); }
+  });
+  el.addEventListener("change", (e) => {
+    if (e.target.id === "pv-details") setListPrefs({ list_details: e.target.checked });
+    if (e.target.dataset.col) setListPrefs({ list_columns: extra.filter((c) => $(`[data-col="${c}"]`, el).checked) });
+  });
+  setTimeout(() => document.addEventListener("mousedown", function off(ev) {
+    if (!el.contains(ev.target) && ev.target !== anchor && !anchor.contains(ev.target)) { el.remove(); S.viewMenu = null; document.removeEventListener("mousedown", off); }
+  }), 0);
+}
+
+/* ------------------------------------------------------------ prévia ao passar o mouse na miniatura */
+let hoverTimer = 0;
+function showHoverPreview(th) {
+  const row = th.closest(".row"); const it = row && S.byId.get(row.dataset.id);
+  if (!it || !it.media) return;
+  hideHoverPreview();
+  const e = ext(it.name), isImg = /^(GIF|JPG|JPEG|PNG|WEBP)$/.test(e), isAudio = /^(MP3|M4A|OPUS|OGG|WAV|FLAC)$/.test(e);
+  if (isAudio) return;
+  if (row.classList.contains("tile")) {   // na grade a prévia toca dentro do próprio quadro
+    if (isImg && it.thumbnail) return;
+    const box = document.createElement("div"); box.className = "inline-preview";
+    box.innerHTML = isImg ? `<img src="${esc(it.media)}" alt="">` : `<video src="${esc(it.media)}" muted autoplay loop playsinline preload="metadata"></video>`;
+    th.append(box);
+    const v = box.querySelector("video");
+    if (v) v.addEventListener("loadedmetadata", () => { if (v.duration > 8) v.currentTime = v.duration * 0.15; }, { once: true });
+    S.hoverBox = box; return;
+  }
+  const box = document.createElement("div"); box.className = "hover-preview";
+  box.innerHTML = isImg ? `<img src="${esc(it.media)}" alt="">` : `<video src="${esc(it.media)}" muted autoplay loop playsinline preload="metadata"></video>`;
+  document.body.append(box);
+  const v = box.querySelector("video");
+  if (v) v.addEventListener("loadedmetadata", () => { if (v.duration > 8) v.currentTime = v.duration * 0.15; }, { once: true });
+  const r = th.getBoundingClientRect();
+  const place = (W, H) => {
+    const left = r.right + 12 + W < innerWidth ? r.right + 12 : Math.max(12, r.left - W - 12);
+    box.style.width = `${W}px`; box.style.height = `${H}px`;
+    box.style.left = `${left}px`; box.style.top = `${Math.max(12, Math.min(innerHeight - H - 12, r.top + r.height / 2 - H / 2))}px`;
+  };
+  place(360, 203);
+  // a janela de prévia acompanha a proporção da mídia (até 420 × 420)
+  const media = box.querySelector("video, img");
+  media.addEventListener(media.tagName === "VIDEO" ? "loadedmetadata" : "load", () => {
+    const w = media.videoWidth || media.naturalWidth, h = media.videoHeight || media.naturalHeight; if (!w || !h) return;
+    const k = Math.min(420 / w, 420 / h); place(Math.max(160, Math.round(w * k)), Math.max(120, Math.round(h * k)));
+  }, { once: true });
+  S.hoverBox = box;
+}
+function hideHoverPreview() { clearTimeout(hoverTimer); if (S.hoverBox) { const v = S.hoverBox.querySelector("video"); if (v) { v.pause(); v.removeAttribute("src"); v.load(); } S.hoverBox.remove(); S.hoverBox = null; } }
+
+function rowActions(it) {
+  const b = (act, icon, label) => `<button class="btn sm icon ghost" type="button" data-act="${act}" data-id="${it.id}" aria-label="${label}" title="${label}">${icon}</button>`;
+  const out = [];
+  if (it.status === "downloading") out.push(b("pause", I.pause, "Pausar"));
+  else if (["paused", "error", "queued", "scheduled"].includes(it.status)) out.push(b("start", I.play, it.status === "error" ? "Tentar de novo" : "Iniciar"));
+  if (it.status === "completed") out.push(b("open", I.open, "Abrir"), b("folder", I.folder, "Mostrar na pasta"));
+  out.push(b("select", I.more, "Detalhes"));
+  return out.join("");
+}
+
+/* ------------------------------------------------------------ painel de detalhes */
+const ERROR_ACTIONS = {
+  login: [["login", "Usar login do navegador"], ["start", "Tentar de novo"]],
+  expired: [["refresh", "Renovar link"], ["start", "Tentar de novo"]],
+  unsupported: [["as-file", "Baixar como arquivo"], ["page", "Abrir página"]],
+  novideo: [["as-file", "Baixar como arquivo"], ["page", "Abrir página"]],
+  disk: [["settings", "Escolher outra pasta"], ["start", "Tentar de novo"]],
+  drm: [["page", "Abrir página"]], geo: [["page", "Abrir página"]], unavailable: [["page", "Abrir página"]],
+  ffmpeg: [["settings-video", "Ver configurações de vídeo"], ["start", "Tentar de novo"]],
+};
+function renderDrawer() {
+  const dr = $("#drawer"), it = S.selected && S.byId.get(S.selected);
+  dr.classList.toggle("open", !!it);
+  if (!it) { S.drawerKey = ""; return; }
+  const key = [it.id, it.status, it.errorCode, it.refreshPending, it.thumbnail, it.name, it.path].join("|");
+  if (key !== S.drawerKey) {
+    S.drawerKey = key; $("#drawer-in").innerHTML = drawerHTML(it);
+    const v = $("#drawer-in video");
+    if (v) v.addEventListener("error", () => { v.hidden = true; const e = $("#drawer-in .pl-err"); if (e) e.hidden = false; }, { once: true });
+    fitPlayer($("#drawer-in .player"));
+  }
+  const p = $("#d-prog"); if (p) p.style.width = `${(it.progress * 100).toFixed(1)}%`;
+  const bytes = $("#d-bytes");
+  if (bytes) bytes.textContent = it.status === "downloading"
+    ? [it.total ? `${fmtSize(it.downloaded)} de ${fmtSize(it.total)}` : fmtSize(it.downloaded), fmtSpeed(it.speed), fmtEta(it.eta, true)].filter(Boolean).join(" · ")
+    : it.total ? `${fmtSize(it.downloaded)} de ${fmtSize(it.total)} (${Math.round(it.progress * 100)}%)` : "";
+}
+function mediaKind(it) {
+  if (!it.media) return "";
+  const e = ext(it.name);
+  if (/^(MP4|M4V|WEBM|MKV|MOV)$/.test(e)) return "video";
+  if (/^(MP3|M4A|OPUS|OGG|WAV|FLAC)$/.test(e)) return "audio";
+  if (/^(GIF|JPG|JPEG|PNG|WEBP)$/.test(e)) return "image";
+  return "";
+}
+function playerHTML(it) {
+  const k = mediaKind(it), poster = it.thumbnail ? ` poster="${esc(it.thumbnail)}"` : "";
+  const max = `<button class="btn sm icon ghost pl-max" type="button" data-act="theater" data-id="${it.id}" aria-label="Maximizar" title="Maximizar">${I.expand}</button>`;
+  if (k === "video") return `<div class="player">${max}<video src="${esc(it.media)}" controls preload="metadata"${poster}></video><div class="pl-err" hidden>Este formato não abre aqui. <button class="btn sm" type="button" data-act="open" data-id="${it.id}">Abrir no player do Windows</button></div></div>`;
+  if (k === "audio") return `<div class="player audio" ${it.thumbnail ? `style="--art:url('${esc(it.thumbnail)}')"` : ""}><audio src="${esc(it.media)}" controls preload="metadata"></audio></div>`;
+  if (k === "image") return `<div class="player">${max}<img src="${esc(it.media)}" alt=""></div>`;
+  return "";
+}
+function drawerHTML(it) {
+  const prev = playerHTML(it) || (it.thumbnail ? `<div class="preview" style="background-image:url('${esc(it.thumbnail)}')"></div>` : `<div class="preview">${esc(ext(it.name) || "ARQUIVO")}</div>`);
+  const facts = [
+    ["Status", it.refreshPending ? "Aguardando link novo" : it.statusLabel],
+    it.kind === "video" ? ["Qualidade", qualityLabel(it)] : ["Conexões", String(it.connections)],
+    ["Tamanho", it.total ? fmtSize(it.total) : "—"],
+    it.duration ? ["Duração", fmtDur(it.duration)] : null,
+    ["Pasta", it.path ? it.path : it.category],
+    ["Site", it.site || "—"],
+    ["Adicionado", fmtTime(it.created)],
+    it.started ? ["Início", fmtTime(it.started)] : null,
+    it.completed ? ["Concluído", fmtTime(it.completed)] : null,
+    it.started && it.completed > it.started ? ["Tempo de download", fmtDur(it.completed - it.started) || "menos de 1 s"] : null,
+    it.scheduled && it.status === "scheduled" ? ["Agendado", fmtTime(it.scheduled)] : null,
+  ].filter(Boolean);
+  let notice = "";
+  if (it.status === "error") {
+    const acts = (ERROR_ACTIONS[it.errorCode] || [["start", "Tentar de novo"]]).map(([a, l], i) => `<button class="btn sm ${i === 0 ? "primary" : ""}" type="button" data-act="${a}" data-id="${it.id}">${l}</button>`).join("");
+    notice = `<div class="notice"><strong>Não foi possível concluir</strong>${esc(it.error)}<div class="acts">${acts}</div></div>`;
+  } else if (it.refreshPending) {
+    notice = `<div class="notice info"><strong>Aguardando o link novo</strong>Abri a página de origem no navegador. Clique de novo no download lá: o Vortex troca o link e continua de onde parou.</div>`;
+  }
+  const a = (act, label, cls = "") => `<button class="btn sm ${cls}" type="button" data-act="${act}" data-id="${it.id}">${label}</button>`;
+  const actions = [];
+  if (it.status === "completed") actions.push(a("open", `${I.open} Abrir`, "primary"), a("folder", `${I.folder} Mostrar na pasta`));
+  if (it.status === "downloading") actions.push(a("pause", `${I.pause} Pausar`));
+  if (["paused", "queued", "scheduled"].includes(it.status)) actions.push(a("start", `${I.play} Iniciar agora`, "primary"));
+  if (["queued", "paused"].includes(it.status)) actions.push(a("top", "Mover para o topo da fila"));
+  if (it.kind === "http" && it.status !== "completed" && !it.refreshPending) actions.push(a("refresh", "Renovar link"));
+  actions.push(a("copy", `${I.link} Copiar link`));
+  if (it.page) actions.push(a("page", "Abrir página"));
+  if (it.status !== "downloading") actions.push(a("restart", "Baixar de novo"));
+  actions.push(a("remove", "Excluir…", "danger"));
+  return `<div class="drawer-top"><span class="label">DETALHES</span><button class="btn sm icon ghost" type="button" data-act="close-drawer" aria-label="Fechar detalhes">${I.close}</button></div>
+    ${prev}
+    <div><div class="d-title">${esc(it.name)}</div><div class="d-sub">${esc([it.uploader, it.site].filter(Boolean).join(" · "))}</div></div>
+    ${it.status !== "completed" ? `<div><div class="bar-line"><b id="d-prog"></b></div><div class="d-sub mono" id="d-bytes" style="margin-top:7px"></div></div>` : ""}
+    ${notice}
+    <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}<dt>Link</dt><dd class="mono" style="font-size:11px">${esc(it.url)}</dd></dl>
+    <div class="d-actions">${actions.join("")}</div>`;
+}
+
+/* Ajusta o player à proporção real da mídia assim que ela carrega (vídeo vertical, GIF quadrado…). */
+function fitPlayer(box) {
+  const el = box && box.querySelector("video, img"); if (!el) return;
+  const apply = () => {
+    const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
+    if (!w || !h) return;
+    box.classList.toggle("tall", h > w * 1.05);
+    box.style.aspectRatio = h > w * 1.05 ? "" : `${w} / ${h}`;
+  };
+  if ((el.videoWidth || el.naturalWidth)) apply();
+  el.addEventListener(el.tagName === "VIDEO" ? "loadedmetadata" : "load", apply, { once: true });
+}
+
+/* Painel de detalhes redimensionável (arraste a borda esquerda) e modo cinema. */
+function applyDrawerWidth() { const w = Math.max(320, Math.min(900, +S.settings.drawer_width || 380)); document.documentElement.style.setProperty("--drawer-w", `${w}px`); }
+function bindDrawerResize() {
+  applyDrawerWidth();
+  const grip = $("#drawer-grip"); let start = null;
+  grip.addEventListener("pointerdown", (e) => { start = { x: e.clientX, w: $("#drawer").offsetWidth }; grip.setPointerCapture(e.pointerId); document.body.classList.add("resizing"); });
+  grip.addEventListener("pointermove", (e) => {
+    if (!start) return;
+    const w = Math.max(320, Math.min(Math.min(900, innerWidth - 560), start.w + (start.x - e.clientX)));
+    S.settings.drawer_width = w; applyDrawerWidth();
+  });
+  grip.addEventListener("pointerup", () => { if (!start) return; start = null; document.body.classList.remove("resizing"); call("settings_save", { drawer_width: S.settings.drawer_width }); });
+  grip.addEventListener("dblclick", () => { S.settings.drawer_width = 380; applyDrawerWidth(); call("settings_save", { drawer_width: 380 }); });
+}
+function openTheater(id) {
+  const it = S.byId.get(id); if (!it || !it.media) return;
+  const small = $("#drawer-in video"); const t = small ? small.currentTime : 0; if (small) small.pause();
+  const k = mediaKind(it);
+  const el = document.createElement("div"); el.className = "theater"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", it.name);
+  el.innerHTML = `<div class="th-top"><span>${esc(it.name)}</span><button class="btn sm icon ghost" type="button" aria-label="Fechar (Esc)" data-close>${I.close}</button></div>
+    ${k === "image" ? `<img src="${esc(it.media)}" alt="">` : `<video src="${esc(it.media)}" controls autoplay></video>`}`;
+  document.body.append(el);
+  const v = el.querySelector("video"); if (v && t) v.addEventListener("loadedmetadata", () => { v.currentTime = t; }, { once: true });
+  const close = () => { if (v) { v.pause(); v.removeAttribute("src"); v.load(); } el.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", onKey, true);
+  el.addEventListener("click", (e) => { if (e.target.closest("[data-close]") || e.target === el) close(); });
+}
+
+/* ------------------------------------------------------------ barra de status */
+function renderStatus() {
+  $("#sb-speed").textContent = `↓ ${fmtSpeed(S.stats.speed) || "0 B/s"}`;
+  const lim = $("#sb-limit"); lim.classList.toggle("on", !!S.limit.enabled);
+  lim.textContent = S.limit.enabled ? `Limite: ${fmtSpeed(S.limit.kbps * 1024)}` : "Limite: desligado";
+  $("#sb-game").hidden = !S.game;
+  $("#sb-sched").hidden = !(S.schedule && S.schedule.enabled && !S.schedule.inside);
+  const e = S.engine || {};
+  $("#sb-engine").textContent = e.pending ? `Motor de vídeo ${e.pending} pronto · reabra o Vortex para usar` : e.active ? `Motor de vídeo ${e.active}` : "";
+  $("#sb-folder").textContent = S.folder ? `Salvando em ${S.folder}` : "";
+}
+
+/* ------------------------------------------------------------ ações */
+async function act(action, id, el) {
+  const it = id && S.byId.get(id);
+  switch (action) {
+    case "start": return call("start", [id]);
+    case "pause": return call("pause", [id]);
+    case "select": S.selected = id; S.drawerKey = ""; return renderDrawer();
+    case "close-drawer": S.selected = null; renderDrawer(); return renderList();
+    case "open": return call("open_file", id);
+    case "folder": return call("open_folder", id);
+    case "copy": await copy(it.url); return toast({ title: "Link copiado" });
+    case "page": return call("open_url", it.page || it.url);
+    case "restart": return call("restart", [id]);
+    case "top": { const first = S.items.find((i) => ["queued", "paused"].includes(i.status)); return call("move_before", id, first ? first.id : null); }
+    case "refresh": { const page = await call("refresh_link", id); return toast({ title: "Renove o link no navegador", text: page ? "Abri a página: clique no download de novo." : "Abra a página do arquivo e clique no download de novo." }); }
+    case "as-file": return call("retry_as", id, "http");
+    case "login": return openSettings("videos");
+    case "settings": return openSettings("geral");
+    case "settings-video": return openSettings("videos");
+    case "remove": return confirmRemove([id]);
+    case "theater": return openTheater(id);
+    case "add": return openAdd();
+    case "setup": return openSetup();
+    default: return null;
+  }
+}
+async function copy(text) { try { await navigator.clipboard.writeText(text); } catch { await call("copy_text", text); } }
+
+function confirmRemove(ids) {
+  const items = ids.map((i) => S.byId.get(i)).filter(Boolean); if (!items.length) return;
+  const anyFile = items.some((i) => i.path);
+  const m = modal(`<div class="modal-head"><h2>Excluir ${items.length > 1 ? `${items.length} downloads` : "download"}?</h2></div>
+    <div class="modal-body"><div>${items.length === 1 ? `<b>${esc(items[0].name)}</b> sai da lista.` : "Os downloads selecionados saem da lista."} ${anyFile ? "Você pode manter o arquivo no computador ou apagá-lo também." : ""}</div></div>
+    <div class="modal-foot"><span class="grow"></span><button class="btn ghost" data-x="cancel">Cancelar</button>
+    ${anyFile ? `<button class="btn danger" data-x="files">Excluir e apagar arquivo</button>` : ""}<button class="btn primary" data-x="list">Remover da lista</button></div>`);
+  m.el.addEventListener("click", async (e) => {
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    m.close(); if (x === "cancel") return;
+    await call("remove", ids, x === "files"); if (ids.includes(S.selected)) S.selected = null;
+  });
+}
+
+/* ------------------------------------------------------------ modais */
+function modal(html, { cls = "", onClose = null, dismissable = true } = {}) {
+  const layer = $("#layer"); const ov = document.createElement("div"); ov.className = "overlay";
+  ov.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+  layer.append(ov);
+  const prevFocus = document.activeElement;
+  const m = { el: ov.firstElementChild, ov, closed: false, close() { if (m.closed) return; m.closed = true; ov.remove(); onClose && onClose(); prevFocus && prevFocus.focus && prevFocus.focus(); S.modal = $("#layer .overlay:last-child")?._m || null; } };
+  ov._m = m; m.dismissable = dismissable; S.modal = m;
+  if (dismissable) ov.addEventListener("mousedown", (e) => { if (e.target === ov) m.close(); });
+  setTimeout(() => (m.el.querySelector("[autofocus]") || m.el.querySelector("input,button"))?.focus(), 30);
+  return m;
+}
+
+/* ------------------------------------------------------------ toasts */
+function toast({ kind = "ok", title, text = "", actions = [], timeout = 5500 }) {
+  const box = $("#toasts"); const t = document.createElement("div"); t.className = `toast ${kind}`;
+  const ic = kind === "err" ? I.warn : kind === "brand" ? I.star : I.check;
+  t.innerHTML = `<span class="ic">${ic}</span><div class="body"><b>${esc(title)}</b>${text ? `<span title="${esc(text)}">${esc(text)}</span>` : ""}
+    ${actions.length ? `<div class="acts">${actions.map((a, i) => `<button class="btn sm ${i === 0 ? "primary" : ""}" data-i="${i}">${esc(a.label)}</button>`).join("")}</div>` : ""}</div>
+    <button class="btn sm icon ghost" data-close aria-label="Fechar aviso">${I.close}</button>`;
+  const close = () => t.remove();
+  t.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.i != null) actions[+b.dataset.i].fn();
+    close();
+  });
+  box.append(t); while (box.children.length > 4) box.firstElementChild.remove();
+  if (timeout) setTimeout(close, timeout);
+}
+
+/* ------------------------------------------------------------ eventos do Python */
+function onEvent(ev) {
+  const d = ev.data || {};
+  switch (ev.kind) {
+    case "completed": toast({ title: "Download concluído", text: d.name, actions: [{ label: "Abrir", fn: () => call("open_file", d.id) }, { label: "Pasta", fn: () => call("open_folder", d.id) }] }); break;
+    case "error": toast({ kind: "err", title: "Não foi possível baixar", text: `${d.name} — ${d.error}`, timeout: 8000, actions: [{ label: "Ver detalhes", fn: () => act("select", d.id) }] }); break;
+    case "clipboard": toast({ kind: "brand", title: d.video ? "Vídeo copiado" : "Link copiado", text: d.site, timeout: 9000, actions: [{ label: "Baixar", fn: () => openAdd(d.url) }] }); break;
+    case "browser_added": toast({ kind: "brand", title: "Recebido do navegador", text: d.name }); break;
+    case "refreshed": toast({ title: "Link renovado", text: `${d.name} continua de onde parou.` }); break;
+    case "pair": openPair(d); break;
+    case "paired": S.paired = true; toast({ title: `${d.browser || "Navegador"} conectado`, text: "Os downloads e o botão sobre os vídeos já funcionam." }); break;
+    case "queue_done": toast({ title: "Fila concluída", text: "Todos os downloads terminaram." }); break;
+    case "engine": toast({ title: "Motor de vídeo atualizado", text: "Reabra o Vortex para usar a versão nova." }); break;
+    case "open_add": openAdd(d.url || ""); break;
+    case "select": S.selected = d.id; S.drawerKey = ""; renderList(); renderDrawer(); break;
+    case "update": openUpdate(d); break;
+    case "open_browsers": openBrowsers(d.focus || ""); break;
+    default: break;
+  }
+}
+
+/* ------------------------------------------------------------ atualização do Vortex */
+function mdLite(text) {
+  // Markdown simples das notas de versão: títulos, listas e **negrito**.
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
+  let html = "", list = false;
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (/^[-*] /.test(line)) { if (!list) { html += "<ul>"; list = true; } html += `<li>${inline(line.slice(2))}</li>`; continue; }
+    if (list && /^\s{2,}\S/.test(raw)) { html = html.replace(/<\/li>$/, ` ${inline(line)}</li>`); continue; }
+    if (list) { html += "</ul>"; list = false; }
+    if (!line) continue;
+    if (/^#{1,6} /.test(line)) html += `<h3>${inline(line.replace(/^#+ /, ""))}</h3>`;
+    else if (/^\*\*.+\*\*$/.test(line)) html += `<h3>${inline(line.replace(/\*\*/g, ""))}</h3>`;
+    else html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+const UPDATE_STAGES = [["download", "Baixando"], ["verify", "Verificando"], ["install", "Instalando"], ["restart", "Reabrindo"]];
+function openUpdate(d) {
+  if (S.updateModal) return;
+  const m = modal(`<div class="modal-head"><h2>Vortex ${esc(d.version)} disponível</h2><button class="btn sm icon ghost" data-x="later" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body"><div class="dim" style="font-size:12.5px">Você usa a versão ${esc(S.info.version || "")}. ${d.size ? "Download de " + fmtSize(d.size) + "." : ""} O Vortex fecha, instala e reabre sozinho — downloads em andamento continuam depois.</div>
+    <div class="notes">${mdLite(d.notes) || "<p>Correções e melhorias.</p>"}</div>
+    <div class="upd" hidden><div class="upd-steps">${UPDATE_STAGES.map(([k, l]) => `<span data-st="${k}">${l}</span>`).join("")}</div><div class="bar-line"><b id="upd-bar"></b></div><div class="dim mono" id="upd-text" style="font-size:12px"></div></div></div>
+    <div class="modal-foot"><button class="btn ghost" data-x="skip">Pular esta versão</button><span class="grow"></span><button class="btn ghost" data-x="later">Depois</button><button class="btn primary" data-x="go" autofocus>Atualizar agora</button></div>`, { cls: "wide" });
+  S.updateModal = m;
+  const origClose = m.close; m.close = () => { S.updateModal = null; clearInterval(timer); origClose(); };
+  let timer = 0;
+  const draw = () => {
+    const u = S.update || {}; if (!u.stage) return;
+    const idx = UPDATE_STAGES.findIndex(([k]) => k === u.stage);
+    $$("[data-st]", m.el).forEach((el, i) => { el.classList.toggle("on", i === idx); el.classList.toggle("done", i < idx); });
+    $("#upd-bar", m.el).style.width = `${u.stage === "download" ? (u.progress * 100).toFixed(1) : idx >= 0 ? 100 : 0}%`;
+    $("#upd-text", m.el).textContent = u.stage === "error" ? u.error : u.stage === "download" ? `${Math.round(u.progress * 100)}%` : u.stage === "restart" ? "Reabrindo o Vortex…" : "";
+    if (u.stage === "error") { $('[data-x="go"]', m.el).disabled = false; $('[data-x="go"]', m.el).textContent = "Tentar de novo"; }
+  };
+  m.el.addEventListener("click", async (e) => {
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    if (x === "later") return m.close();
+    if (x === "skip") { call("update_skip", d.version); return m.close(); }
+    if (x === "go") {
+      e.target.disabled = true; $(".upd", m.el).hidden = false; $(".notes", m.el).style.maxHeight = "150px";
+      await call("update_begin"); clearInterval(timer); timer = setInterval(() => { soon(); draw(); }, 400);
+    }
+  });
+}
+/* Histórico de todas as versões (Configurações › Avançado › Histórico de versões). */
+async function openHistory(highlight = "") {
+  const list = (await call("changelog")) || [];
+  const cur = S.info.version || "";
+  const card = (v, i) => `<details class="hv" ${v.version === (highlight || cur) || i === 0 ? "open" : ""} data-v="${esc(v.version)}">
+      <summary><span class="hv-dot"></span><b>Vortex ${esc(v.version)}</b><span class="dim mono">${esc(v.date)}</span>
+        ${v.version === cur ? '<span class="bbadge auto">Instalada</span>' : ""}</summary>
+      <div class="notes">${mdLite(v.notes) || "<p>Correções e melhorias.</p>"}</div></details>`;
+  const m = modal(`<div class="modal-head"><h2>Histórico de versões</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body"><input class="input" id="hv-q" placeholder="Procurar nas novidades (ex.: GIF, Tor, travamento)" aria-label="Procurar">
+      <div class="hv-list" id="hv-list">${list.map(card).join("") || '<div class="dim">Sem histórico nesta versão.</div>'}</div></div>
+    <div class="modal-foot"><span class="dim" style="font-size:12px">${list.length} versões · instalada: ${esc(cur)}</span><span class="grow"></span>
+      <button class="btn ghost" data-x="releases">Abrir no GitHub</button><button class="btn primary" data-x="close">Fechar</button></div>`, { cls: "wide" });
+  m.el.addEventListener("click", (e) => {
+    const x = e.target.closest("[data-x]")?.dataset.x;
+    if (x === "close") m.close();
+    if (x === "releases") call("open_releases");
+  });
+  $("#hv-q", m.el).addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    $$(".hv", m.el).forEach((d) => {
+      const v = list.find((x) => x.version === d.dataset.v);
+      const hit = !q || (v.version + " " + v.notes).toLowerCase().includes(q);
+      d.hidden = !hit; if (q && hit) d.open = true;
+    });
+  });
+}
+
+function openNews() {
+  const text = S.info.changelog || "";
+  const m = modal(`<div class="modal-head"><h2>Vortex atualizado para ${esc(S.info.version || "")}</h2><button class="btn sm icon ghost" data-x="ok" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body"><div class="dim" style="font-size:12.5px">Antes: ${esc(S.info.updatedFrom || "")}. Os arquivos baixados para a atualização já foram apagados.</div>
+    <div class="notes">${mdLite(text) || "<p>Correções e melhorias.</p>"}</div></div>
+    <div class="modal-foot"><button class="btn ghost" data-x="history">Ver todas as versões</button><span class="grow"></span><button class="btn primary" data-x="ok" autofocus>Entendi</button></div>`, { cls: "wide" });
+  m.el.addEventListener("click", (e) => { const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return; m.close(); if (x === "history") openHistory(); });
+}
+
+function openPair(d) {
+  const m = modal(`<div class="modal-head"><h2>Conectar o navegador?</h2></div>
+    <div class="modal-body"><div class="media-head"><div class="preview" style="width:64px;aspect-ratio:1;color:var(--red2)">${I.star}</div>
+    <div><div class="t">A extensão do ${esc(d.browser)} quer se conectar ao Vortex.</div><div class="s">Permita apenas se foi você que instalou a extensão Vortex agora.</div></div></div></div>
+    <div class="modal-foot"><span class="grow"></span><button class="btn ghost" data-x="no">Recusar</button><button class="btn primary" data-x="yes" autofocus>Permitir</button></div>`, { dismissable: false });
+  m.el.addEventListener("click", (e) => {
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    call("pair_answer", d.id, x === "yes"); m.close();
+  });
+}
+
+/* ------------------------------------------------------------ novo download */
+function destPreview(st) {
+  if (st.folder) return st.folder;
+  const r = st.result || {}; const video = r.kind === "video" || r.kind === "playlist";
+  const extn = video ? (st.quality === "audio" ? st.audioContainer : st.container).toUpperCase() : ext(st.filename || r.title);
+  const sub = S.settings.subfolder_by_extension && extn ? `\\${extn}` : "";
+  const cat = st.category || (video ? (st.quality === "audio" ? "Músicas" : "Vídeos") : r.category || "Outros");
+  return `${cat}${sub}`;
+}
+function openAdd(prefill = "") {
+  const sets = S.settings || {};
+  const st = { url: prefill, result: null, loading: false, quality: "best", container: (sets.last || {}).video_container || "mp4",
+    audioContainer: (sets.last || {}).audio_container || "mp3", category: "", folder: "", remember: sets.remember_choices !== false,
+    alwaysBest: !!sets.always_best, schedule: false, when: "", filename: "", connections: sets.connections || 8, picked: new Set(), seq: 0 };
+  const m = modal(`<div class="modal-head"><h2>Novo download</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body"><div class="field"><label for="add-url">Link</label>
+      <input class="input lg" id="add-url" autofocus placeholder="Cole o link do vídeo, música ou arquivo" value="${esc(prefill)}"></div>
+      <div id="add-res"></div></div>
+    <div class="modal-foot" id="add-foot"></div>`, { cls: "" });
+  const urlIn = $("#add-url", m.el);
+  let timer = null;
+  const analyze = async () => {
+    const url = urlIn.value.trim(); st.url = url;
+    if (!isUrl(url)) { st.result = null; st.loading = false; draw(); return; }
+    const seq = ++st.seq; st.loading = true; st.result = null; draw();
+    const r = await call("probe", url); if (seq !== st.seq || m.closed) return;
+    st.loading = false; st.result = r;
+    if (r && r.ok && (r.kind === "video" || r.kind === "playlist")) {
+      const c = r.choice || {}; const ids = (r.qualities || []).map((q) => q.id);
+      st.quality = c.always_best ? "best" : ids.includes(c.quality) ? c.quality : "best";
+      if (c.quality === "audio" && ids.includes("audio")) st.quality = "audio";
+      if (c.container) (["mp3", "m4a", "opus"].includes(c.container) ? (st.audioContainer = c.container) : (st.container = c.container));
+      st.category = c.category || ""; st.alwaysBest = !!c.always_best;
+      st.picked = new Set((r.entries || []).map((e, i) => i));
+      if (r.kind === "playlist" && !r.qualities) r.qualities = [{ id: "best", label: "Melhor disponível" }, { id: "1080", label: "Até 1080p" }, { id: "720", label: "Até 720p" }, { id: "audio", label: "Somente áudio" }];
+    }
+    if (r && r.ok && r.kind === "file") st.filename = r.title;
+    draw();
+  };
+  urlIn.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(analyze, 450); });
+  urlIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { clearTimeout(timer); analyze(); } });
+
+  function draw() {
+    const res = $("#add-res", m.el), foot = $("#add-foot", m.el), r = st.result;
+    if (st.loading) {
+      res.innerHTML = `<div class="media-head"><div class="preview skeleton" style="width:150px"></div><div style="flex:1;display:flex;flex-direction:column;gap:8px"><div class="skeleton" style="height:14px;width:80%"></div><div class="skeleton" style="height:12px;width:45%"></div></div></div><div class="muted">Analisando o link e as qualidades disponíveis…</div>`;
+      foot.innerHTML = `<span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" disabled>Baixar agora</button>`; return;
+    }
+    if (!r) {
+      res.innerHTML = st.url && !isUrl(st.url) ? `<div class="muted">Informe um link começando com http:// ou https://</div>` : `<div class="muted">Funciona com arquivos e com vídeos do YouTube, X, Instagram, Vimeo e mais de 1.800 sites.</div>`;
+      foot.innerHTML = `<span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" disabled>Baixar agora</button>`; return;
+    }
+    if (!r.ok) {
+      res.innerHTML = `<div class="notice"><strong>${r.code === "login" ? "O site pede login" : "Não encontrei um vídeo neste link"}</strong>${esc(r.error)}
+        <div class="acts">${r.code === "login" ? `<button class="btn sm primary" data-x="login">Usar login do navegador</button>` : ""}<button class="btn sm" data-x="as-file">Baixar como arquivo mesmo assim</button><button class="btn sm" data-x="retry">Tentar de novo</button></div></div>`;
+      foot.innerHTML = `<span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button>`; return;
+    }
+    const dup = r.duplicate ? `<div class="notice info"><strong>Você já baixou isto</strong>${esc(r.duplicate.name)} · ${esc(fmtTime(r.duplicate.when))}<div class="acts"><button class="btn sm" data-x="dup-open">Abrir o arquivo</button></div></div>` : "";
+    const head = `<div class="media-head">${r.thumbnail ? `<div class="preview" style="background-image:url('${esc(r.thumbnail)}')"></div>` : `<div class="preview">${esc(r.kind === "file" ? ext(r.title) || "ARQ" : "VÍDEO")}</div>`}
+      <div style="min-width:0"><div class="t">${esc(r.title || r.url)}</div><div class="s">${esc([r.uploader, r.site, r.duration ? fmtDur(r.duration) : "", r.kind === "playlist" ? `${r.count} vídeos` : "", r.kind === "file" && r.size ? fmtSize(r.size) : ""].filter(Boolean).join(" · "))}</div>
+      ${r.choice && r.choice.profile ? `<div class="s">Perfil “${esc(r.choice.profile)}”</div>` : ""}</div></div>`;
+    let body = "";
+    if (r.kind === "video" || r.kind === "playlist") {
+      const best = (r.qualities || []).find((q) => q.id === "best");
+      const qs = (r.qualities || []).filter((q) => !(best && best.height && q.id === String(best.height)));
+      if (best && st.quality === String(best.height)) st.quality = "best";
+      body += `<div class="field"><span class="label">Qualidade</span><div class="options" role="radiogroup">${qs.map((q) => `
+        <button class="opt" role="radio" aria-checked="${st.quality === q.id}" data-q="${esc(q.id)}"><span class="radio"></span>${esc(q.id === "best" && q.height ? `Melhor disponível · ${q.height}p` : q.label)}<span class="size">${q.size ? "≈ " + fmtSize(q.size) : ""}</span></button>`).join("")}</div></div>`;
+      const audio = st.quality === "audio"; const list = audio ? ["mp3", "m4a", "opus"] : ["mp4", "mkv", "webm"]; const cur = audio ? st.audioContainer : st.container;
+      body += `<div class="field"><span class="label">Formato</span><div class="chips">${list.map((c) => `<button class="chip" aria-pressed="${cur === c}" data-c="${c}">${c.toUpperCase()}</button>`).join("")}</div></div>`;
+      if (r.kind === "playlist") body += `<div class="field"><span class="label">Vídeos (${st.picked.size} de ${r.entries.length})</span><div class="entries">${r.entries.map((e, i) => `
+        <label class="entry"><input type="checkbox" data-e="${i}" ${st.picked.has(i) ? "checked" : ""} style="accent-color:var(--red)"><span class="thumb" style="${e.thumbnail ? `background-image:url('${esc(e.thumbnail)}')` : ""}"></span><span class="t">${esc(e.title)}</span><span class="mono dim">${fmtDur(e.duration)}</span></label>`).join("")}</div>
+        <div style="display:flex;gap:8px"><button class="btn sm" data-x="all">Marcar todos</button><button class="btn sm" data-x="none">Desmarcar todos</button></div></div>`;
+    } else {
+      body += `<div class="row2"><div class="field"><label for="add-name">Nome do arquivo</label><input class="input" id="add-name" value="${esc(st.filename)}"></div>
+        <div class="field"><label for="add-conn">Conexões</label><select class="input" id="add-conn">${[1, 2, 4, 8, 12, 16, 24, 32].map((n) => `<option ${n === +st.connections ? "selected" : ""}>${n}</option>`).join("")}</select></div></div>`;
+    }
+    const cats = S.info.categories || [];
+    body += `<div class="field"><span class="label">Salvar em</span><div class="with-btn"><select class="input" id="add-cat">
+      <option value="">Automático</option>${cats.map((c) => `<option ${st.category === c && !st.folder ? "selected" : ""}>${esc(c)}</option>`).join("")}
+      ${st.folder ? `<option value="__folder" selected>${esc(st.folder)}</option>` : ""}</select><button class="btn" data-x="folder">${I.folder} Escolher pasta</button></div>
+      <div class="dim" style="font-size:12px">→ ${esc(destPreview(st))}</div></div>`;
+    body += `<div style="display:flex;flex-direction:column;gap:8px">
+      ${r.kind !== "file" ? `<label class="check"><input type="checkbox" id="add-remember" ${st.remember ? "checked" : ""}>Lembrar estas escolhas</label>
+      <label class="check"><input type="checkbox" id="add-best" ${st.alwaysBest ? "checked" : ""}>Sempre a melhor qualidade</label>` : ""}
+      <label class="check"><input type="checkbox" id="add-sched" ${st.schedule ? "checked" : ""}>Agendar para</label>
+      ${st.schedule ? `<input class="input" type="datetime-local" id="add-when" value="${esc(st.when)}" style="max-width:260px">` : ""}</div>`;
+    res.innerHTML = head + dup + body;
+    const size = (r.qualities || []).find((q) => q.id === st.quality)?.size || r.size;
+    const n = r.kind === "playlist" ? st.picked.size : 0;
+    const label = st.schedule ? "Agendar" : r.kind === "playlist" ? `Baixar ${n} ${n === 1 ? "vídeo" : "vídeos"}` : `Baixar agora${size ? " · " + fmtSize(size) : ""}`;
+    foot.innerHTML = `<span class="grow"></span>${st.schedule ? "" : `<button class="btn" data-x="queue">Adicionar à fila</button>`}<button class="btn primary" data-x="go" ${r.kind === "playlist" && !n ? "disabled" : ""}>${esc(label)}</button>`;
+  }
+
+  m.el.addEventListener("click", async (e) => {
+    const q = e.target.closest("[data-q]"); if (q) { st.quality = q.dataset.q; if (st.alwaysBest && st.quality !== "best") st.alwaysBest = false; return draw(); }
+    const c = e.target.closest("[data-c]"); if (c) { st.quality === "audio" ? (st.audioContainer = c.dataset.c) : (st.container = c.dataset.c); return draw(); }
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    if (x === "close") return m.close();
+    if (x === "retry") return analyze();
+    if (x === "login") { m.close(); return openSettings("videos"); }
+    if (x === "as-file") { st.result = { ok: true, kind: "file", url: st.url, title: st.url.split("/").pop().split("?")[0] || "download", category: "" }; st.filename = st.result.title; return draw(); }
+    if (x === "dup-open") return call("open_file", st.result.duplicate.id);
+    if (x === "folder") { const f = await call("pick_folder"); if (f) { st.folder = f; st.category = ""; } return draw(); }
+    if (x === "all") { st.picked = new Set(st.result.entries.map((_, i) => i)); return draw(); }
+    if (x === "none") { st.picked = new Set(); return draw(); }
+    if (x === "go" || x === "queue") return submit(x === "go");
+  });
+  m.el.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.id === "add-cat") { if (t.value !== "__folder") { st.category = t.value; st.folder = ""; } }
+    else if (t.id === "add-remember") st.remember = t.checked;
+    else if (t.id === "add-best") { st.alwaysBest = t.checked; if (t.checked) st.quality = "best"; }
+    else if (t.id === "add-sched") { st.schedule = t.checked; if (t.checked && !st.when) { const d = new Date(Date.now() + 3600e3); d.setMinutes(0); st.when = new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 16); } }
+    else if (t.id === "add-when") st.when = t.value;
+    else if (t.id === "add-name") st.filename = t.value;
+    else if (t.id === "add-conn") st.connections = +t.value;
+    else if (t.dataset.e != null) { t.checked ? st.picked.add(+t.dataset.e) : st.picked.delete(+t.dataset.e); }
+    draw();
+  });
+  async function submit(startNow) {
+    const r = st.result; if (!r || !r.ok) return;
+    const video = r.kind === "video" || r.kind === "playlist";
+    const data = {
+      url: r.kind === "file" ? r.url : (r.source || r.url || st.url), page: r.page || st.url, mode: video ? "video" : "http",
+      quality: video ? st.quality : "", container: video ? (st.quality === "audio" ? st.audioContainer : st.container) : "",
+      category: st.folder ? "" : st.category, folder: st.folder, remember: video && st.remember, alwaysBest: video ? st.alwaysBest : undefined,
+      filename: r.kind === "file" && st.filename !== r.title ? st.filename : "", connections: st.connections, startNow,
+      scheduledAt: st.schedule && st.when ? new Date(st.when).getTime() / 1000 : 0,
+      meta: { title: r.title, thumbnail: r.thumbnail, id: r.id, duration: r.duration, uploader: r.uploader, page_url: r.page },
+    };
+    if (r.kind === "playlist") data.entries = r.entries.filter((_, i) => st.picked.has(i));
+    const res = await call("add", data); if (!res) return;
+    m.close();
+    toast({ kind: "brand", title: st.schedule ? "Download agendado" : startNow ? "Download iniciado" : "Adicionado à fila", text: r.kind === "playlist" ? `${data.entries.length} vídeos` : (st.filename || r.title) });
+  }
+  draw();
+  if (prefill) analyze();
+}
+
+/* ------------------------------------------------------------ paleta de comandos (Ctrl+K) */
+function openPalette() {
+  if (S.modal) return;
+  const m = modal(`<input class="input" id="pal-in" autofocus placeholder="Busque downloads, ações ou cole um link" aria-label="Comando"><div class="pal-list" id="pal-list" role="listbox"></div>`, { cls: "palette" });
+  const input = $("#pal-in", m.el); let idx = 0; let entries = [];
+  const ACTIONS = [
+    ["Novo download", "Ctrl N", () => openAdd()], ["Pausar tudo", "", () => call("pause_all")], ["Retomar tudo", "", () => call("start_all")],
+    ["Abrir configurações", "", () => openSettings()], ["Agendador", "", () => openSettings("agenda")], ["Alternar limite de velocidade", "", () => call("toggle_limit")],
+    ["Abrir pasta de downloads", "", () => call("open_downloads")], ["Limpar concluídos da lista", "", () => call("clear_completed")],
+    ["Instalar nos navegadores", "", () => openBrowsers()], ["Histórico de versões (novidades)", "", () => openHistory()],
+    ["Procurar atualização do Vortex", "", async () => { const r = await call("update_check"); if (r && r.ok && !r.newer) toast({ title: "O Vortex está em dia" }); }], ["Verificar atualização do motor de vídeo", "", async () => { const s = await call("engine_check"); toast({ title: s && s.pending ? `Versão ${s.pending} baixada` : "Motor de vídeo em dia", text: s && s.pending ? "Reabra o Vortex para usar." : (s && s.error) || "" }); }],
+  ];
+  function draw() {
+    const q = input.value.trim(); const ql = q.toLowerCase(); entries = []; let html = "";
+    if (isUrl(q)) { entries.push(() => openAdd(q)); html += `<div class="pal-sec">LINK</div><button class="pal-item" data-i="0">${I.star}<span>Baixar este link</span><span class="k mono dim">Enter</span></button>`; }
+    const acts = ACTIONS.filter(([l]) => !ql || l.toLowerCase().includes(ql));
+    if (acts.length) { html += `<div class="pal-sec">AÇÕES</div>`; for (const [l, k, fn] of acts) { html += `<button class="pal-item" data-i="${entries.length}"><span>${esc(l)}</span>${k ? `<kbd class="k">${k}</kbd>` : ""}</button>`; entries.push(fn); } }
+    const found = ql && !isUrl(q) ? S.items.filter((i) => i.name.toLowerCase().includes(ql) || (i.site || "").includes(ql)).slice(-8).reverse() : [];
+    if (found.length) { html += `<div class="pal-sec">DOWNLOADS</div>`; for (const it of found) { html += `<button class="pal-item" data-i="${entries.length}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)}</span><span class="k dim" style="font-size:12px">${esc(it.statusLabel)}</span></button>`; entries.push(() => act("select", it.id)); } }
+    if (!entries.length) html = `<div class="empty" style="padding:24px">Nada encontrado.</div>`;
+    idx = Math.min(idx, Math.max(0, entries.length - 1));
+    $("#pal-list", m.el).innerHTML = html;
+    $$(".pal-item", m.el).forEach((b) => b.setAttribute("aria-selected", +b.dataset.i === idx));
+  }
+  const run = (i) => { const fn = entries[i]; m.close(); fn && fn(); };
+  input.addEventListener("input", () => { idx = 0; draw(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { idx = Math.min(idx + 1, entries.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { idx = Math.max(idx - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === "Enter") run(idx);
+  });
+  m.el.addEventListener("click", (e) => { const b = e.target.closest(".pal-item"); if (b) run(+b.dataset.i); });
+  draw();
+}
+
+/* ------------------------------------------------------------ configurações */
+const QOPTS = [["best", "Melhor disponível"], ["1080", "Até 1080p"], ["720", "Até 720p"], ["480", "Até 480p"], ["audio", "Somente áudio"]];
+async function openSettings(tab = "geral") {
+  const s = await call("settings_get"); if (!s) return;
+  const info = (await call("info")) || S.info;
+  const TABS = [["geral", "Geral"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
+  const sw = (key, title, desc = "") => `<label class="switch"><span class="txt"><b>${title}</b>${desc ? `<span>${desc}</span>` : ""}</span><input type="checkbox" data-k="${key}" ${s[key] ? "checked" : ""}></label>`;
+  const sel = (key, opts, val) => `<select class="input" data-k="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const cats = Object.entries(s.categories || {});
+  const catOpts = [["", "Automático"], ...[...Object.keys(s.categories || {}), "Privado"].map((c) => [c, c])];
+  const panes = {
+    geral: `<div class="field"><label>Pasta de downloads</label><div class="with-btn"><input class="input" data-k="download_dir" value="${esc(s.download_dir)}"><button class="btn" data-x="pick-dir">${I.folder} Alterar</button></div></div>
+      <div class="row2"><div class="field"><label>Downloads ao mesmo tempo</label>${sel("max_simultaneous", [1, 2, 3, 4, 5, 6, 8, 10].map((n) => [n, n]), s.max_simultaneous)}</div>
+      <div class="field"><label>Conexões por download</label>${sel("connections", [1, 2, 4, 8, 12, 16, 24, 32].map((n) => [n, n]), s.connections)}</div></div>
+      <div class="row2"><div class="field"><label>Limite de velocidade</label>${sel("speed_limit_enabled", [["false", "Desligado"], ["true", "Ligado"]], String(!!s.speed_limit_enabled))}</div>
+      <div class="field"><label>Velocidade máxima (KB/s)</label><input class="input mono" type="number" min="16" data-k="speed_limit_kbps" value="${s.speed_limit_kbps}"></div></div>
+      <div>${sw("clipboard_monitor", "Oferecer download ao copiar um link", "Ao copiar um link de vídeo ou arquivo, aparece um aviso com o botão Baixar.")}
+      ${sw("show_mini_window", "Mini-janela de progresso", "Surge no canto da tela ao iniciar um download e some sozinha.")}
+      ${sw("game_mode", "Modo jogo", "Em tela cheia (jogos, filmes), novos downloads esperam você sair.")}
+      ${sw("minimize_to_tray", "Continuar na bandeja ao fechar", "O Vortex segue baixando com a janela fechada.")}
+      ${sw("autostart", "Iniciar com o Windows", "Abre minimizado na bandeja.")}</div>`,
+    videos: `<div>${sw("ask_video_options", "Perguntar qualidade e formato", "Mostra o painel de escolha antes de baixar. Desligado: baixa direto com suas preferências.")}
+      ${sw("always_best", "Sempre a melhor qualidade", "Ignora a última escolha e baixa na maior resolução disponível.")}
+      ${sw("remember_choices", "Lembrar minhas escolhas", "Qualidade, formato e pasta usados por último viram o padrão.")}</div>
+      <div class="row2"><div class="field"><label>Qualidade padrão</label>${sel("last.quality", QOPTS, (s.last || {}).quality)}</div>
+      <div class="field"><label>Formato de vídeo</label>${sel("last.video_container", [["mp4", "MP4"], ["mkv", "MKV"], ["webm", "WEBM"]], (s.last || {}).video_container)}</div></div>
+      <div class="row2"><div class="field"><label>Formato de áudio</label>${sel("last.audio_container", [["mp3", "MP3"], ["m4a", "M4A"], ["opus", "OPUS"]], (s.last || {}).audio_container)}</div>
+      <div class="field"><label>Login do navegador (cookies)</label>${sel("cookies_browser", [["none", "Não usar"], ["firefox", "Firefox (recomendado)"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["brave", "Brave"], ["opera", "Opera"]], s.cookies_browser)}</div></div>
+      <div class="field"><label>Arquivo cookies.txt (opcional)</label><div class="with-btn"><input class="input" data-k="cookies_file" value="${esc(s.cookies_file)}" placeholder="Para sites com login quando o navegador não libera os cookies"><button class="btn" data-x="pick-cookies">Escolher</button></div></div>
+      <div class="field"><label>“Salvar como GIF” (menu do botão direito no navegador)</label>${sel("gif_quality", [["maxima", "Máxima — até 1080 px, 24 quadros/s, até 60 s"], ["equilibrada", "Equilibrada — até 720 px, 15 quadros/s, até 30 s"], ["leve", "Leve — até 480 px, 12 quadros/s, até 20 s"]], s.gif_quality)}</div>
+      <div class="dim" style="font-size:12px">FFmpeg: ${info.ffmpeg ? "incluído" : "não encontrado"} · Deno: ${info.deno ? "incluído" : "não encontrado"} · yt-dlp ${esc(info.ytdlp || "?")}</div>`,
+    avisos: `<div class="dim" style="font-size:12px">Cartão no canto da tela quando a janela do Vortex não está em uso. Com a janela aberta, o aviso aparece dentro dela.</div>
+      <div>${sw("notify_start", "Ao iniciar um download")}${sw("notify_finish", "Ao concluir")}${sw("notify_error", "Quando der erro")}</div>
+      <div class="field"><label>Tempo na tela: <span class="mono" id="ns-val">${num(+s.notify_seconds || 1.5)} s</span></label><input type="range" min="0.8" max="6" step="0.1" data-k="notify_seconds" value="${+s.notify_seconds || 1.5}" id="ns-range"></div>
+      <div class="section-title">SONS</div>
+      <div>${sw("sound_finish", "Som ao concluir")}${sw("sound_error", "Som de erro")}</div>
+      <div class="field"><label>Som de concluído (WAV ou MP3)</label><div class="with-btn"><input class="input" data-k="sound_finish_file" value="${esc(s.sound_finish_file)}" placeholder="Padrão do Vortex"><button class="btn" data-x="pick-sound" data-for="sound_finish_file">Escolher</button><button class="btn" data-x="test-sound" data-kind="completed">Testar</button></div></div>
+      <div class="field"><label>Som de erro (WAV ou MP3)</label><div class="with-btn"><input class="input" data-k="sound_error_file" value="${esc(s.sound_error_file)}" placeholder="Padrão do Vortex"><button class="btn" data-x="pick-sound" data-for="sound_error_file">Escolher</button><button class="btn" data-x="test-sound" data-kind="error">Testar</button></div></div>
+      <div class="dim" style="font-size:12px">Deixe em branco para usar os sons padrão. “Testar” usa as opções já salvas.</div>`,
+    organizacao: `<div>${sw("organize_by_category", "Organizar em pastas por categoria", "Vídeos, Documentos, Compactados…")}${sw("subfolder_by_extension", "Subpasta por extensão", "Ex.: Documentos\\PDF, Vídeos\\MP4")}</div>
+      <div class="section-title">PERFIS POR SITE</div><div class="dim" style="font-size:12px">Regras aplicadas automaticamente pelo site de origem. A primeira que combinar vale.</div>
+      <div class="grid-table" id="profiles">${(s.site_profiles || []).map((p, i) => profileRow(p, i, catOpts)).join("")}</div>
+      <div><button class="btn sm" data-x="add-profile">Adicionar perfil</button></div>
+      <div class="section-title">CATEGORIAS</div><div class="dim" style="font-size:12px">Cada categoria é uma pasta. O arquivo vai para a categoria da sua extensão; o resto vai para Outros.</div>
+      <div class="grid-table" id="cats">${cats.map(([n, e]) => catRow(n, e.join(", "))).join("")}</div>
+      <div><button class="btn sm" data-x="add-cat">Adicionar categoria</button></div>`,
+    navegador: `<div class="notice info"><strong>${S.paired ? "Extensão conectada" : "Extensão ainda não conectada"}</strong>A extensão mostra o botão sobre os vídeos, lista as mídias da página e envia os downloads para o Vortex.<div class="acts"><button class="btn sm primary" data-x="browsers">Instalar nos navegadores…</button></div></div>
+      <div class="field"><label>Proxy da rede Tor (downloads vindos do Tor Browser e links .onion)</label><input class="input mono" data-k="tor_proxy" value="${esc(s.tor_proxy || "socks5h://127.0.0.1:9150")}"></div>
+      <div class="dim" style="font-size:12px">9150 é a porta do Tor Browser aberto; use 9050 se você roda o serviço Tor separado.</div>
+      <div>${sw("confirm_browser_downloads", "Confirmar downloads vindos do navegador", "Abre a janela do Vortex antes de começar cada download capturado.")}</div>
+      <div class="row2"><div class="field"><label>Porta local</label><input class="input mono" type="number" data-k="server_port" value="${s.server_port}"></div>
+      <div class="field"><label>Token de conexão</label><div class="with-btn"><input class="input mono" readonly value="${esc(s.token)}" id="tok"><button class="btn" data-x="copy-token">Copiar</button></div></div></div>
+      <div class="dim" style="font-size:12px">A comunicação acontece apenas neste computador. Mudança de porta vale ao reabrir o Vortex.</div>`,
+    agenda: `<div>${sw("schedule_enabled", "Baixar a fila somente em um horário", "Fora da janela, os downloads da fila esperam. Os iniciados por você ou agendados com data exata não esperam.")}</div>
+      <div class="row2"><div class="field"><label>Começar às</label><input class="input mono" type="time" data-k="schedule_start" value="${esc(s.schedule_start)}"></div>
+      <div class="field"><label>Parar às</label><input class="input mono" type="time" data-k="schedule_stop" value="${esc(s.schedule_stop)}"></div></div>
+      <div class="field"><label>Dias</label><div class="days">${["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((d, i) => `<button class="chip" data-day="${i}" aria-pressed="${(s.schedule_days || []).includes(i)}">${d}</button>`).join("")}</div></div>
+      <div class="field"><label>Quando a fila terminar</label>${sel("on_queue_done", [["nothing", "Não fazer nada"], ["exit", "Fechar o Vortex"], ["sleep", "Suspender o computador"], ["shutdown", "Desligar o computador"]], s.on_queue_done)}</div>
+      <div class="dim" style="font-size:12px">A ação vale uma vez e volta para “Não fazer nada”. O desligamento avisa com 60 segundos de antecedência.</div>`,
+    avancado: `<div class="field"><label>Data e hora gravadas no arquivo</label>${sel("timestamp_mode", [["download", "Momento em que o download terminou (recomendado)"], ["server", "Data original do servidor"]], s.timestamp_mode)}
+      <div class="dim" style="font-size:12px">Com a primeira opção, o Explorer ordena os downloads exatamente na ordem em que chegaram.</div></div>
+      <div>${sw("prefix_datetime", "Data e hora no início do nome", "Ex.: 2026-12-04 21-18-05 - arquivo.pdf")}
+      ${sw("engine_auto_update", "Atualizar o motor de vídeo sozinho", "Os sites mudam com frequência; o Vortex baixa a versão nova do yt-dlp e usa ao reabrir.")}
+      ${sw("lite_effects", "Efeitos visuais leves", "Desliga o desfoque de vidro e as animações. Útil em notebooks no modo bateria ou com a placa de vídeo ocupada.")}</div>
+      <div class="section-title">ATUALIZAÇÕES DO VORTEX</div>
+      <div>${sw("update_auto_check", "Procurar versões novas sozinho", "A cada 6 horas. Nada é instalado sem a sua confirmação.")}</div>
+      <div class="d-actions"><button class="btn sm" data-x="update-check">Procurar atualização agora</button><button class="btn sm" data-x="history">Histórico de versões</button><span class="dim" style="font-size:12px;align-self:center">Versão instalada: ${esc(info.version || "")}</span></div>
+      <div class="section-title">MOTOR DE VÍDEO E DIAGNÓSTICO</div>
+      <div class="d-actions"><button class="btn sm" data-x="engine">Verificar atualização agora</button><button class="btn sm" data-x="logs">Abrir registro de diagnóstico</button><span class="dim" style="font-size:12px;align-self:center">${esc(S.engine.active ? `Motor ativo: ${S.engine.active}` : "")}</span></div>`,
+  };
+  function profileRow(p, i, opts) {
+    return `<div class="gt-row" data-p="${i}" data-match="${esc(p.match)}" style="grid-template-columns: 22px 1.2fr 1.4fr 1fr .8fr 1fr 30px">
+      <input type="checkbox" data-pf="enabled" ${p.enabled !== false ? "checked" : ""} aria-label="Ativo" style="accent-color:var(--red)">
+      <input class="input" data-pf="label" value="${esc(p.label)}" aria-label="Nome">
+      <input class="input" data-pf="match" value="${esc(p.match)}" placeholder="youtube.com, x.com" aria-label="Sites">
+      <select class="input" data-pf="quality" aria-label="Qualidade"><option value="">Padrão</option>${QOPTS.map(([v, l]) => `<option value="${v}" ${p.quality === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select class="input" data-pf="container" aria-label="Formato"><option value="">Padrão</option>${["mp4", "mkv", "webm", "mp3", "m4a", "opus"].map((v) => `<option value="${v}" ${p.container === v ? "selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select>
+      <select class="input" data-pf="category" aria-label="Pasta">${opts.map(([v, l]) => `<option value="${esc(v)}" ${p.category === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+      <button class="btn sm icon ghost" data-x="del-row" aria-label="Remover perfil">${I.close}</button></div>`;
+  }
+  function catRow(n, e) {
+    return `<div class="gt-row" data-cat style="grid-template-columns: 1fr 2.4fr 30px"><input class="input" data-cf="name" value="${esc(n)}" aria-label="Categoria"><input class="input" data-cf="exts" value="${esc(e)}" aria-label="Extensões"><button class="btn sm icon ghost" data-x="del-row" aria-label="Remover categoria">${I.close}</button></div>`;
+  }
+  const m = modal(`<div class="modal-head"><h2>Configurações</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
+    <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join("")}</div>
+    <div class="modal-body" style="min-height:420px">${TABS.map(([k]) => `<div data-pane="${k}" ${k === tab ? "" : "hidden"} style="display:flex;flex-direction:column;gap:14px">${panes[k]}</div>`).join("")}</div>
+    <div class="modal-foot"><span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" data-x="save">Salvar</button></div>`, { cls: "wide" });
+  m.el.addEventListener("input", (e) => { if (e.target.id === "ns-range") $("#ns-val", m.el).textContent = `${num(+e.target.value)} s`; });
+  m.el.addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-tab]"); if (t) { $$("[data-tab]", m.el).forEach((b) => b.setAttribute("aria-selected", b === t)); $$("[data-pane]", m.el).forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.tab)); return; }
+    const d = e.target.closest("[data-day]"); if (d) { d.setAttribute("aria-pressed", d.getAttribute("aria-pressed") !== "true"); return; }
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    if (x === "close") return m.close();
+    if (x === "pick-dir") { const f = await call("pick_folder"); if (f) $('[data-k="download_dir"]', m.el).value = f; }
+    if (x === "pick-cookies") { const f = await call("pick_file"); if (f) $('[data-k="cookies_file"]', m.el).value = f; }
+    if (x === "copy-token") { await copy($("#tok", m.el).value); toast({ title: "Token copiado" }); }
+    if (x === "setup") { m.close(); openSetup(); }
+    if (x === "browsers") { m.close(); openBrowsers(); }
+    if (x === "logs") { call("open_logs"); return; }
+    if (x === "pick-sound") { const f = await call("pick_sound"); if (f) $(`[data-k="${e.target.closest("[data-for]").dataset.for}"]`, m.el).value = f; return; }
+    if (x === "test-sound") { call("test_notification", e.target.closest("[data-kind]").dataset.kind); return; }
+    if (x === "history") { m.close(); return openHistory(); }
+    if (x === "update-check") {
+      const r = await call("update_check");
+      if (r && r.ok && !r.newer) toast({ title: "O Vortex está em dia", text: `Versão ${S.info.version}` });
+      else if (r && !r.ok) toast({ kind: "err", title: "Não foi possível verificar", text: r.error });
+      return;
+    }
+    if (x === "engine") { const st = await call("engine_check"); toast({ title: st && st.pending ? `Versão ${st.pending} baixada` : "Motor de vídeo em dia", text: st && st.pending ? "Reabra o Vortex para usar." : (st && st.error) || "" }); }
+    if (x === "add-profile") $("#profiles", m.el).insertAdjacentHTML("beforeend", profileRow({ label: "Novo perfil", match: "", quality: "", container: "", category: "", enabled: true }, Date.now(), catOpts));
+    if (x === "add-cat") $("#cats", m.el).insertAdjacentHTML("beforeend", catRow("", ""));
+    if (x === "del-row") e.target.closest(".gt-row").remove();
+    if (x === "save") {
+      const v = {}; const last = { ...(s.last || {}) };
+      $$("[data-k]", m.el).forEach((el) => {
+        const k = el.dataset.k; let val = el.type === "checkbox" ? el.checked : el.value;
+        if (["max_simultaneous", "connections", "speed_limit_kbps", "server_port"].includes(k)) val = parseInt(val, 10) || 0;
+        if (k === "notify_seconds") val = parseFloat(val) || 1.5;
+        if (k === "speed_limit_enabled") val = val === "true";
+        if (k.startsWith("last.")) last[k.slice(5)] = val; else v[k] = val;
+      });
+      v.last = last;
+      v.schedule_days = $$("[data-day]", m.el).filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => +b.dataset.day);
+      v.site_profiles = $$("#profiles .gt-row", m.el).map((r) => {
+        const get = (f) => $(`[data-pf="${f}"]`, r);
+        return { label: get("label").value.trim() || "Perfil", match: get("match").value.trim(), quality: get("quality").value,
+          container: get("container").value, category: get("category").value, enabled: get("enabled").checked };
+      }).filter((p) => p.match);
+      const newCats = {}; $$("#cats .gt-row", m.el).forEach((r) => { const n = $('[data-cf="name"]', r).value.trim(); if (n) newCats[n] = $('[data-cf="exts"]', r).value.split(",").map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean); });
+      v.categories = newCats;
+      const ok = await call("settings_save", v); if (!ok) return;
+      S.settings = (await call("settings_get")) || S.settings; S.info = (await call("info")) || S.info;
+      applyLook(); S.navKey = ""; renderNav();
+      m.close(); toast({ title: "Configurações salvas" });
+    }
+  });
+}
+
+/* ------------------------------------------------------------ onde usar o Vortex (instalação nos navegadores) */
+const B_LETTER = { chrome: "C", edge: "E", brave: "B", opera: "O", operagx: "GX", vivaldi: "V", firefox: "F", firefoxdev: "F", firefoxnightly: "F", tor: "T" };
+async function openBrowsers(focus = "") {
+  if (S.browsersModal) return;
+  const m = modal(`<div class="modal-head"><h2>Onde você quer usar o Vortex?</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body"><div class="dim" style="font-size:12.5px">Marque os navegadores. No Tor Browser e no Firefox ESR o Vortex instala e conecta sozinho;
+      nos baseados no Chrome ele abre a página de extensões, a pasta e copia o caminho — falta só você colar.</div>
+      <div class="blist" id="blist"><div class="skeleton" style="height:56px"></div><div class="skeleton" style="height:56px"></div></div>
+      <details class="manual"><summary>Instalar manualmente (modo do desenvolvedor)</summary><div id="bmanual"></div></details></div>
+    <div class="modal-foot"><button class="btn ghost" data-x="close">Agora não</button><span class="grow"></span><button class="btn primary" data-x="go">Instalar nos marcados</button></div>`, { cls: "wide", onClose: () => { S.browsersModal = null; call("browsers_done"); } });
+  S.browsersModal = m;
+  let data = null; const result = {};
+  const badge = (b) => b.paired ? ["Conectado", "ok"] : !b.found ? ["Não encontrado", "warn"] : b.family === "chromium" ? ["Guiado", ""]
+    : b.auto ? ["Automático", "auto"] : ["Só manual", "warn"];
+  const draw = () => {
+    $("#blist", m.el).innerHTML = data.browsers.map((b) => {
+      const [label, cls] = badge(b); const r = result[b.key];
+      const note = r ? (r.ok ? (r.auto ? `Instalado e conectado. ${b.family === "tor" ? "Os downloads dele vão pela rede Tor." : ""} Abrindo o ${esc(b.name)}…` : "Na página aberta: ative o <b>Modo do desenvolvedor</b>, clique em <b>Carregar sem compactação</b> e cole o caminho (já copiado). Depois aprove a conexão aqui.")
+        : esc(r.error || "Não deu certo.")) : !b.found ? esc(b.note || "") : b.family === "firefox" && !b.auto ? "O Firefox comum só aceita extensões assinadas pela Mozilla. Use a instalação manual (temporária) abaixo, ou o Firefox ESR."
+          : b.running && b.auto ? `Feche o ${esc(b.name)} antes de instalar.` : b.family === "tor" ? "Downloads vindos dele saem pela rede Tor (abre .onion e não mostra seu IP)." : "";
+      const btn = !b.found && b.key === "tor" ? `<button class="btn sm" data-pick="tor">Localizar pasta…</button>`
+        : b.found && (b.family === "chromium" || b.auto) ? `<button class="btn sm ${b.paired ? "" : "primary"}" data-one="${b.key}">${b.paired ? "Reinstalar" : "Instalar"}</button>` : "";
+      return `<label class="brow ${focus === b.key ? "focus" : ""}"><input type="checkbox" data-k="${b.key}" ${b.found && (b.family === "chromium" || b.auto) && !b.paired && (!focus || focus === b.key) ? "checked" : ""} ${b.found && (b.family === "chromium" || b.auto) ? "" : "disabled"}>
+        <span class="blogo b-${b.key}">${B_LETTER[b.key] || "?"}</span><span class="bt"><b>${esc(b.name)}</b><span class="bnote ${r && !r.ok ? "err" : ""}">${note}</span></span>
+        <span class="bbadge ${cls}">${label}</span>${btn}</label>`;
+    }).join("");
+    const M = data.manual;
+    $("#bmanual", m.el).innerHTML = `
+      <div class="mstep"><b>Chrome, Edge, Brave, Opera e Vivaldi</b><p>Abra a página de extensões, ative o <b>Modo do desenvolvedor</b>, clique em <b>Carregar sem compactação</b> e escolha esta pasta:</p>
+        <div class="with-btn"><div class="code">${esc(M.chromium)}</div><button class="btn sm" data-copy="${esc(M.chromium)}">Copiar</button><button class="btn sm" data-open="${esc(M.chromium)}">Abrir pasta</button></div></div>
+      <div class="mstep"><b>Tor Browser e Firefox ESR</b><p>Em <code>about:config</code>, deixe <code>xpinstall.signatures.required</code> como <b>false</b>. Depois, em <code>about:addons</code> › engrenagem › <b>Instalar extensão de arquivo</b>, escolha:</p>
+        <div class="with-btn"><div class="code">${esc(M.xpi_tor)}</div><button class="btn sm" data-open="${esc(M.xpi_tor)}">Mostrar</button></div>
+        <p style="margin-top:6px">(No Firefox ESR use <code>extension-firefox.xpi</code>, na mesma pasta.)</p></div>
+      <div class="mstep"><b>Firefox comum (temporário)</b><p>Em <code>about:debugging</code> › Este Firefox › <b>Carregar extensão temporária</b>, escolha o <code>manifest.json</code> desta pasta. Ela some ao fechar o Firefox.</p>
+        <div class="with-btn"><div class="code">${esc(M.firefox)}</div><button class="btn sm" data-copy="${esc(M.firefox)}">Copiar</button><button class="btn sm" data-open="${esc(M.firefox)}">Abrir pasta</button></div></div>`;
+  };
+  const load = async () => { data = await call("browsers_list"); if (data) draw(); };
+  const install = async (key) => {
+    const r = await call("browsers_install", key, true); result[key] = r || { ok: false };
+    await load();
+  };
+  m.el.addEventListener("click", async (e) => {
+    const t = e.target.closest("button,[data-x]"); if (!t) return;
+    if (t.dataset.x === "close") return m.close();
+    if (t.dataset.copy) { e.preventDefault(); await copy(t.dataset.copy); return toast({ title: "Caminho copiado" }); }
+    if (t.dataset.open) { e.preventDefault(); return call("open_path", t.dataset.open); }
+    if (t.dataset.pick) { e.preventDefault(); const r = await call("browsers_pick_tor"); if (r && !r.ok && r.error) toast({ kind: "err", title: "Pasta errada", text: r.error }); return load(); }
+    if (t.dataset.one) { e.preventDefault(); t.disabled = true; t.textContent = "Instalando…"; return install(t.dataset.one); }
+    if (t.dataset.x === "go") {
+      const keys = $$("[data-k]:checked", m.el).map((c) => c.dataset.k);
+      if (!keys.length) return toast({ title: "Marque pelo menos um navegador" });
+      t.disabled = true;
+      for (const k of keys) await install(k);   // um de cada vez: cada navegador abre na sua vez
+      t.disabled = false; t.textContent = "Concluir"; t.dataset.x = "close";
+    }
+  });
+  await load();
+}
+
+/* ------------------------------------------------------------ assistente (1ª execução / conectar navegador) */
+function openSetup() {
+  let path = "", browser = "";
+  const m = modal(`<div class="modal-head"><h2>Bem-vindo ao Vortex</h2><button class="btn sm icon ghost" data-x="skip" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body"><div class="muted">Três passos rápidos e o navegador passa a mandar tudo para cá.</div><div class="steps" id="steps"></div></div>
+    <div class="modal-foot"><button class="btn ghost" data-x="skip">Pular por agora</button><span class="grow"></span><button class="btn primary" data-x="done">Concluir</button></div>`, { cls: "wide", onClose: () => call("first_run_done") });
+  const draw = () => {
+    $("#steps", m.el).innerHTML = `
+      <div class="step done"><span class="num">1</span><div style="flex:1"><b>Pasta de downloads</b><p>${esc(S.folder || S.settings.download_dir || "")}</p></div><button class="btn sm" data-x="dir">Alterar</button></div>
+      <div class="step ${path ? "done" : ""}"><span class="num">2</span><div style="flex:1"><b>Instalar a extensão</b>
+        <p>Chrome, Edge, Brave, Opera, Vivaldi, Firefox ESR e Tor Browser — escolha onde quer o botão do Vortex.</p>
+        ${path ? `<div class="code">${esc(path)}</div>` : ""}</div><button class="btn sm ${path ? "" : "primary"}" data-x="ext">Escolher navegadores</button></div>
+      <div class="step ${S.paired ? "done" : ""}"><span class="num">3</span><div style="flex:1"><b>Conectar</b>
+        <p>${S.paired ? "Conectado. O botão sobre os vídeos e a captura de downloads já funcionam." : "Ao carregar, a extensão pede para se conectar. Clique em Permitir na janela que aparecer aqui."}</p></div></div>`;
+  };
+  const timer = setInterval(() => { if (m.closed) return clearInterval(timer); draw(); }, 1000);
+  m.el.addEventListener("click", async (e) => {
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    if (x === "skip" || x === "done") return m.close();
+    if (x === "dir") { const f = await call("pick_folder"); if (f) { await call("settings_save", { download_dir: f }); S.folder = f; draw(); } }
+    if (x === "ext") { m.close(); return openBrowsers(); }
+  });
+  draw();
+}
+
+/* ------------------------------------------------------------ ligações fixas */
+function bindStatic() {
+  $("#open-add").addEventListener("click", () => openAdd());
+  $("#open-palette").addEventListener("click", openPalette);
+  $("#open-settings").addEventListener("click", () => openSettings());
+  $("#open-schedule").addEventListener("click", () => openSettings("agenda"));
+  $("#toggle-all").addEventListener("click", (e) => call(e.currentTarget.dataset.mode === "pause" ? "pause_all" : "start_all"));
+  $("#clear-done").addEventListener("click", () => call("clear_completed"));
+  $("#sb-limit").addEventListener("click", () => call("toggle_limit"));
+  $("#sb-folder").addEventListener("click", () => call("open_downloads"));
+  $("#conn").addEventListener("click", () => openBrowsers());
+  $("#group-by").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-g]"); if (!b) return; S.groupBy = b.dataset.g;
+    // agrupar por data/site volta a ordenar pela chegada
+    if (b.dataset.g !== "none" && listPrefs().sort.key !== "added") setListPrefs({ list_sort: { key: "added", dir: "desc" } });
+    call("settings_save", { group_by: S.groupBy }); renderTop(); renderList();
+  });
+  $("#open-view").addEventListener("click", (e) => openViewMenu(e.currentTarget));
+  $("#view-mode").addEventListener("click", (e) => { const b = e.target.closest("[data-vm]"); if (!b) return; setListPrefs({ list_view: b.dataset.vm }); syncViewMode(); });
+  syncViewMode();
+  $("#cols-hint").addEventListener("click", () => openViewMenu($("#open-view")));
+  $("#list").addEventListener("click", (e) => {
+    const h = e.target.closest("[data-sort]"); if (!h || h.disabled) return;
+    e.stopPropagation();
+    const cur = listPrefs().sort, key = h.dataset.sort;
+    const dir = cur.key === key ? (cur.dir === "asc" ? "desc" : "asc") : (["name", "site", "format", "folder", "queue"].includes(key) ? "asc" : "desc");
+    setListPrefs({ list_sort: { key, dir } });
+  });
+  $("#list").addEventListener("mouseover", (e) => {
+    const th = e.target.closest(".thumb.playable"); if (!th || th === S.hoverThumb) return;
+    S.hoverThumb = th; clearTimeout(hoverTimer); hoverTimer = setTimeout(() => showHoverPreview(th), 380);
+  });
+  $("#list").addEventListener("mouseout", (e) => {
+    const th = e.target.closest(".thumb.playable"); if (!th || th.contains(e.relatedTarget)) return;
+    S.hoverThumb = null; hideHoverPreview();
+  });
+  $("#list").addEventListener("scroll", () => { if (S.hoverBox) { S.hoverThumb = null; hideHoverPreview(); } }, { passive: true });
+  new ResizeObserver(() => { if (fitColumns()) renderList(); placeNavIndicators(); }).observe($("#list"));
+  bindDrawerResize();
+  document.querySelector(".side").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; S.filter = b.dataset.f; renderNav(); renderTop(); renderList(); });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-act]"); if (b && !b.closest(".modal")) { e.stopPropagation(); return act(b.dataset.act, b.dataset.id, b); }
+    const row = e.target.closest(".row"); if (row) { S.selected = row.dataset.id; S.drawerKey = ""; renderList(); renderDrawer(); row.focus(); }
+  });
+  $("#list").addEventListener("dblclick", (e) => {
+    const row = e.target.closest(".row"); if (!row) return; const it = S.byId.get(row.dataset.id); if (!it) return;
+    if (it.status === "completed") call("open_file", it.id); else if (it.status === "downloading") call("pause", [it.id]); else call("start", [it.id]);
+  });
+  // reordenar a fila
+  let dragId = null;
+  $("#list").addEventListener("dragstart", (e) => { const r = e.target.closest(".row"); if (!r) return; dragId = r.dataset.id; r.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("application/x-vortex", dragId); });
+  $("#list").addEventListener("dragend", () => { dragId = null; $$(".row").forEach((r) => r.classList.remove("dragging", "drop-target")); });
+  $("#list").addEventListener("dragover", (e) => { if (!dragId) return; e.preventDefault(); $$(".row").forEach((r) => r.classList.remove("drop-target")); e.target.closest(".row")?.classList.add("drop-target"); });
+  $("#list").addEventListener("drop", (e) => { if (!dragId) return; e.preventDefault(); e.stopPropagation(); const t = e.target.closest(".row"); call("move_before", dragId, t ? t.dataset.id : null); });
+  // arrastar link para a janela
+  let depth = 0;
+  window.addEventListener("dragenter", (e) => { if (dragId) return; const types = [...(e.dataTransfer?.types || [])]; if (types.includes("text/uri-list") || types.includes("text/plain")) { depth++; $("#dropzone").hidden = false; } });
+  window.addEventListener("dragleave", () => { if (dragId) return; depth = Math.max(0, depth - 1); if (!depth) $("#dropzone").hidden = true; });
+  window.addEventListener("dragover", (e) => { if (!dragId) e.preventDefault(); });
+  window.addEventListener("drop", (e) => { if (dragId) return; e.preventDefault(); depth = 0; $("#dropzone").hidden = true; const t = (e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain") || "").split("\n")[0].trim(); if (isUrl(t)) openAdd(t); });
+  // colar link
+  document.addEventListener("paste", (e) => { const tag = document.activeElement?.tagName; if (tag === "INPUT" || tag === "TEXTAREA" || S.modal) return; const t = (e.clipboardData.getData("text") || "").trim(); if (isUrl(t)) { e.preventDefault(); openAdd(t); } });
+  // atalhos
+  document.addEventListener("keydown", (e) => {
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return S.modal ? null : openPalette(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") { e.preventDefault(); return S.modal ? null : openAdd(); }
+    if (e.key === "Escape") { if (S.modal && S.modal.dismissable) return S.modal.close(); if (!S.modal && S.selected) return act("close-drawer"); }
+    if (S.modal || typing) return;
+    const vis = visibleItems(); const i = vis.findIndex((x) => x.id === S.selected);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (n) { S.selected = n.id; renderList(); renderDrawer(); S.rows.get(n.id)?.scrollIntoView({ block: "nearest" }); } }
+    const it = S.selected && S.byId.get(S.selected); if (!it) return;
+    if (e.key === "Delete") confirmRemove([it.id]);
+    else if (e.key === " ") { e.preventDefault(); it.status === "downloading" ? call("pause", [it.id]) : call("start", [it.id]); }
+    else if (e.key === "Enter" && it.status === "completed") call("open_file", it.id);
+  });
+  window.addEventListener("focus", () => call("set_focus", true));
+  window.addEventListener("blur", () => call("set_focus", false));
+  call("set_focus", document.hasFocus());
+}

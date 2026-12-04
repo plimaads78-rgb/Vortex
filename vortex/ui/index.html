@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Vortex</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+
+<div class="app">
+  <aside class="side" aria-label="Navegação">
+    <div class="brand"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>Vortex</div>
+    <div class="nav-wrap"><span class="nav-ind" id="ind-status" aria-hidden="true"><span class="bar"></span></span><nav id="nav-status"></nav></div>
+    <div class="nav-label">CATEGORIAS</div>
+    <div class="nav-wrap"><span class="nav-ind" id="ind-cats" aria-hidden="true"><span class="bar"></span></span><nav id="nav-cats"></nav></div>
+    <div class="side-foot">
+      <button class="conn" id="conn" type="button"><span class="dot"></span><span id="conn-label">Extensão não conectada</span></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div>
+        <h1 id="view-title">Downloads</h1>
+        <p class="sub" id="view-sub">&nbsp;</p>
+      </div>
+      <div class="grow"></div>
+      <button class="search" id="open-palette" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Buscar ou colar link</span><kbd>Ctrl K</kbd></button>
+      <button class="btn" id="toggle-all" type="button">Pausar tudo</button>
+      <button class="btn icon" id="open-schedule" type="button" aria-label="Agendador" title="Agendador"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
+      <button class="btn icon" id="open-settings" type="button" aria-label="Configurações" title="Configurações"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
+      <button class="btn primary" id="open-add" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Novo download</button>
+    </div>
+
+    <section class="hero idle" id="hero" aria-live="polite"></section>
+
+    <div class="list-head">
+      <span class="title" id="list-title">DOWNLOADS</span>
+      <div class="grow" style="flex:1"></div>
+      <div class="seg" role="group" aria-label="Agrupar por" id="group-by">
+        <button type="button" data-g="date">Data</button><button type="button" data-g="site">Site</button><button type="button" data-g="none">Lista</button>
+      </div>
+      <button class="btn sm ghost" id="clear-done" type="button">Limpar concluídos</button>
+      <button class="hint-chip" id="cols-hint" type="button" hidden></button>
+      <div class="seg icons" role="group" aria-label="Modo de exibição" id="view-mode">
+        <button type="button" data-vm="list" title="Lista" aria-label="Lista"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+        <button type="button" data-vm="grid" title="Grade de miniaturas" aria-label="Grade de miniaturas"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6" rx="1.5"/><rect x="13" y="4.5" width="7.5" height="6" rx="1.5"/><rect x="3.5" y="13.5" width="7.5" height="6" rx="1.5"/><rect x="13" y="13.5" width="7.5" height="6" rx="1.5"/></svg></button>
+      </div>
+      <button class="btn sm icon" id="open-view" type="button" aria-label="Exibição da lista" title="Exibição: densidade, miniatura e colunas"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    </div>
+    <div class="list" id="list" role="listbox" aria-label="Downloads" tabindex="0"></div>
+  </main>
+
+  <aside class="drawer" id="drawer" aria-label="Detalhes do download"><div class="drawer-grip" id="drawer-grip" title="Arraste para redimensionar" aria-hidden="true"></div><div class="drawer-in" id="drawer-in"></div></aside>
+</div>
+
+<footer class="statusbar">
+  <span class="mono" id="sb-speed">↓ 0 B/s</span>
+  <button class="pill" id="sb-limit" type="button">Limite: desligado</button>
+  <span class="badge" id="sb-game" hidden><span class="dot"></span>Modo jogo: novos downloads aguardando</span>
+  <span class="badge" id="sb-sched" hidden><span class="dot"></span>Fora do horário agendado</span>
+  <span class="grow"></span>
+  <span id="sb-engine"></span>
+  <span id="sb-folder"></span>
+</footer>
+
+<div id="layer"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="dropzone" id="dropzone" hidden>Solte o link para baixar</div>
+
+<script src="app.js"></script>
+</body>
+</html>

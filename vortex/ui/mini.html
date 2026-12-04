@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Vortex — progresso</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  html, body { background: transparent; }
+  body { padding: 0; }
+  .mini {
+    position: fixed; inset: 0; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
+    background: rgba(14, 14, 18, .94); border: 1px solid rgba(255, 255, 255, .14);
+  }
+  .mini::before { content: ""; position: absolute; width: 260px; height: 200px; right: -90px; top: -120px; border-radius: 50%; background: radial-gradient(circle, rgba(229, 32, 46, .45), rgba(229, 32, 46, 0) 70%); filter: blur(16px); pointer-events: none; }
+  .bar-top { position: relative; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; font-weight: 700; font-size: 12px; }
+  .bar-top .grow { flex: 1; height: 100%; }
+  .bar-top svg { color: var(--red2); }
+  .content { position: relative; flex: 1; padding: 2px 14px 12px; display: flex; flex-direction: column; gap: 10px; cursor: pointer; }
+  .item .n { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .m { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--muted); margin-top: 5px; }
+  .item .bar-line { height: 3px; margin-top: 6px; }
+  .offer { display: flex; align-items: center; gap: 10px; }
+  .offer .t { flex: 1; min-width: 0; }
+  .offer .t b { display: block; font-size: 12.5px; }
+  .offer .t span { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div class="mini">
+  <div class="bar-top pywebview-drag-region">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>
+    <span id="head">Vortex</span><span class="grow pywebview-drag-region"></span>
+    <button class="btn sm icon ghost" id="close" aria-label="Fechar">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="content" id="content" title="Abrir o Vortex"></div>
+</div>
+<script>
+"use strict";
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const size = (n) => { if (!n) return "—"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return i ? `${n.toFixed(n < 10 ? 2 : 1).replace(".", ",")} ${u[i]}` : `${n} B`; };
+let api = null, idle = 0, offer = null, note = null, lastEvent = 0, visible = false, timer = 0, busy = false;
+window.addEventListener("pywebviewready", () => { api = window.pywebview.api; loop(); });
+document.getElementById("close").addEventListener("click", (e) => { e.stopPropagation(); api && api.mini_hide(); });
+document.getElementById("content").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-dl]");
+  if (b) { e.stopPropagation(); api.mini_download(offer.url); offer = null; return; }
+  api && api.show_main();
+});
+async function loop() {
+  if (busy) return;
+  busy = true;
+  try {
+    const st = await api.mini_state(lastEvent);
+    for (const ev of st.events) {
+      lastEvent = Math.max(lastEvent, ev.id);
+      if (ev.kind === "clipboard") offer = { ...ev.data, at: Date.now() };
+      if (ev.kind === "browser_added") note = { title: "Recebido do navegador", text: ev.data.name, at: Date.now() };
+      if (ev.kind === "completed") note = { title: "Download concluído", text: ev.data.name, at: Date.now() };
+    }
+    if (offer && Date.now() - offer.at > 12000) offer = null;
+    if (note && Date.now() - note.at > 5000) note = null;
+    visible = !!st.visible;
+    if (visible) {
+      render(st.items);
+      idle = st.items.length || offer || note ? 0 : idle + 1;
+      if (idle > 6) { idle = 0; api.mini_hide(); }
+    } else { idle = 0; }
+  } catch (e) { /* janela oculta ou encerrando */ }
+  busy = false;
+  // Oculta, a janelinha só escuta eventos de vez em quando — nada de trabalho à toa.
+  timer = setTimeout(loop, visible ? 700 : 2500);
+}
+window.vxWake = () => { clearTimeout(timer); visible = true; if (!busy) loop(); };
+function render(items) {
+  const box = document.getElementById("content");
+  document.getElementById("head").textContent = items.length ? `Baixando ${items.length}` : "Vortex";
+  let html = "";
+  if (offer) html += `<div class="offer"><div class="t"><b>${offer.video ? "Vídeo copiado" : "Link copiado"}</b><span>${esc(offer.site)}</span></div><button class="btn sm primary" data-dl>Baixar</button></div>`;
+  for (const it of items.slice(0, offer ? 1 : 2)) {
+    html += `<div class="item"><div class="n">${esc(it.name)}</div><div class="bar-line"><b style="width:${(it.progress * 100).toFixed(1)}%"></b></div>
+      <div class="m"><span>${it.total ? Math.round(it.progress * 100) + "%" : size(it.downloaded)}</span><span>${it.speed > 1 ? size(it.speed) + "/s" : ""}</span></div></div>`;
+  }
+  if (!items.length && !offer && note) html += `<div class="offer"><div class="t"><b>${esc(note.title)}</b><span>${esc(note.text)}</span></div></div>`;
+  box.innerHTML = html;
+}
+</script>
+</body>
+</html>

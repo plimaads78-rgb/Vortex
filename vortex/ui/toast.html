@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Vortex — aviso</title>
+<style>
+  @font-face { font-family: "Manrope"; src: url("fonts/manrope-latin-600-normal.woff2") format("woff2"); font-weight: 600; }
+  @font-face { font-family: "Manrope"; src: url("fonts/manrope-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: #0e0e12; overflow: hidden; user-select: none; cursor: pointer; }
+  body { font: 600 13px Manrope, "Segoe UI", system-ui, sans-serif; color: #ededf0; }
+  .card { position: relative; height: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 12px;
+    background: linear-gradient(120deg, rgba(229, 32, 46, .16), rgba(14, 14, 18, 0) 55%), #0e0e12;
+    border: 1px solid rgba(255, 255, 255, .12); border-radius: 0; overflow: hidden; }
+  .life { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent, #e5202e);
+    transform-origin: left; animation: life var(--life, 1.5s) linear forwards; }
+  @keyframes life { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  .thumb { width: 64px; height: 64px; flex-shrink: 0; border-radius: 10px; background: #1b1b21 center / cover no-repeat;
+    display: grid; place-items: center; color: #8f8f96; font: 700 10px Consolas, monospace; letter-spacing: .06em; }
+  .txt { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .k { font-size: 10.5px; letter-spacing: .14em; font-weight: 700; color: var(--accent, #ff4d5a); text-transform: uppercase; }
+  .n { font-size: 13.5px; line-height: 1.3; font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .s { font-size: 11.5px; color: #a9a9b0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .err { --accent: #f5a524; }
+  .done { --accent: #ededf0; }
+  .start { --accent: #e5202e; }
+</style>
+</head>
+<body>
+<div class="card" id="card"><div class="life" id="life"></div><div class="thumb" id="thumb"></div><div class="txt"><div class="k" id="k"></div><div class="n" id="n"></div><div class="s" id="s"></div></div></div>
+<script>
+"use strict";
+let current = null;
+const $ = (id) => document.getElementById(id);
+window.vxShow = (d) => {
+  current = d;
+  const card = $("card");
+  card.className = "card " + (d.kind === "error" ? "err" : d.kind === "completed" ? "done" : "start");
+  card.style.setProperty("--life", `${d.seconds || 1.5}s`);
+  const life = $("life"); life.style.animation = "none"; void life.offsetWidth; life.style.animation = "";
+  $("k").textContent = d.kind === "error" ? "Falhou" : d.kind === "completed" ? "Concluído" : "Baixando";
+  $("n").textContent = d.name || "";
+  $("s").textContent = d.kind === "error" ? (d.error || "") : [d.site, d.size].filter(Boolean).join(" · ");
+  const th = $("thumb");
+  th.style.backgroundImage = d.thumbnail ? `url("${String(d.thumbnail).replace(/"/g, "%22")}")` : "";
+  th.textContent = d.thumbnail ? "" : (d.ext || "");
+};
+document.body.addEventListener("click", () => {
+  if (current && window.pywebview) window.pywebview.api.toast_click(current.id || "", current.kind || "");
+});
+</script>
+</body>
+</html>

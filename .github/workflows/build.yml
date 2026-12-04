@@ -1,0 +1,261 @@
+name: Gerar e testar o instalador do Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # histórico e tags completos: usados para conferir os Releases antes de publicar
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Ler versão e registrar o motor de vídeo embutido
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path vortex/__init__.py -Pattern 'VERSION = "(.+)"').Matches[0].Groups[1].Value
+          $y = python -c "from yt_dlp.version import __version__ as v; print(v)"
+          "YTDLP_BUNDLED = `"$y`"" | Out-File vortex\_build_info.py -Encoding utf8
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Vortex $v · yt-dlp $y"
+
+      - name: Baixar FFmpeg, Deno e WebView2
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Force bin | Out-Null
+          # Baixa com novas tentativas e, se a fonte principal estiver fora do ar, usa a alternativa.
+          function Get-File([string[]]$urls, [string]$out) {
+            foreach ($u in $urls) {
+              for ($i = 1; $i -le 3; $i++) {
+                try { Invoke-WebRequest $u -OutFile $out -TimeoutSec 300; Write-Host "ok: $u"; return }
+                catch { Write-Host "falhou ($i/3): $u — $($_.Exception.Message)"; Start-Sleep -Seconds (10 * $i) }
+              }
+            }
+            throw "Não foi possível baixar $out"
+          }
+          Get-File @('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+                     'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip') ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp
+          Get-ChildItem ffmpeg_tmp -Recurse -Include ffmpeg.exe, ffprobe.exe | Copy-Item -Destination bin
+          Get-File @('https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip') deno.zip
+          Expand-Archive deno.zip -DestinationPath bin -Force
+          Get-File @('https://go.microsoft.com/fwlink/p/?LinkId=2124703') bin\MicrosoftEdgeWebview2Setup.exe
+          Get-ChildItem bin | Select-Object Name, Length
+
+      - name: Gerar Vortex.exe
+        run: >
+          pyinstaller --noconfirm --clean --onedir --windowed
+          --name Vortex
+          --icon assets\vortex.ico
+          --add-data "assets;assets"
+          --add-data "vortex\ui;vortex\ui"
+          --add-data "CHANGELOG.md;."
+          --collect-submodules yt_dlp
+          --collect-all yt_dlp_ejs
+          --collect-all webview
+          --collect-submodules pystray
+          --hidden-import clr
+          --hidden-import socks
+          --hidden-import urllib3.contrib.socks
+          run.py
+
+      - name: Montar pasta do programa
+        shell: pwsh
+        run: |
+          Copy-Item bin\ffmpeg.exe, bin\ffprobe.exe, bin\deno.exe dist\Vortex\
+          Copy-Item extension dist\Vortex\extension -Recurse
+          python tools\build_extensions.py dist\Vortex
+          Get-ChildItem dist\Vortex | Select-Object Name, Length
+
+      - name: Gerar instalador
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer\vortex.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # ---------------------------------------------------------------- testes no Windows real
+      - name: "Teste 0: criar dados e instalar a versão anterior (só para este usuário), se houver"
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force "$env:APPDATA\VortexDownloader" | Out-Null
+          '{"marcador": true}' | Out-File "$env:APPDATA\VortexDownloader\manter-teste.json" -Encoding utf8
+          $tag = ""
+          try { $tag = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>$null } catch { $tag = "" }
+          if ($LASTEXITCODE -ne 0 -or -not $tag) {
+            Write-Host "Nenhuma versão publicada ainda: o teste de atualização por cima fica para a próxima."
+            "PREV=0" >> $env:GITHUB_ENV
+            exit 0
+          }
+          Write-Host "Versão anterior publicada: $tag"
+          gh release download $tag -p "Vortex-Setup-*.exe" -D prev --repo $env:GITHUB_REPOSITORY
+          $old = Get-ChildItem prev\Vortex-Setup-*.exe | Select-Object -First 1
+          Start-Process $old.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/TASKS=desktopicon' -Wait
+          if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A51-6D2B-4E8A-9C11-5B7E2D4A9F10}_is1')) { throw "A versão anterior não instalou" }
+          "PREV=1" >> $env:GITHUB_ENV
+          Write-Host "Versão anterior instalada em $env:LOCALAPPDATA\Programs\Vortex"
+
+      # O caso mais difícil: a anterior estava "só para este usuário" e a nova vai "para todos".
+      - name: "Teste 1: instalar a nova (por cima da anterior, se houver: deve removê-la e manter os dados)"
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem Output\Vortex-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', '/TASKS=desktopicon', "/LOG=$PWD\instalacao.log" -Wait
+          foreach ($f in 'Vortex.exe', 'Vortex.ico', 'Desinstalar Vortex.lnk', 'Instalar Vortex no Tor Browser.lnk', 'ffmpeg.exe', 'ffprobe.exe', 'deno.exe', 'extension\manifest.json', 'extension\content.js', 'extension-firefox\manifest.json', 'extension-firefox.xpi', 'extension-tor.xpi') {
+            if (-not (Test-Path "$env:ProgramFiles\Vortex\$f")) { throw "Faltando após instalar: $f" }
+          }
+          $problemas = @()
+          if ($env:PREV -eq '1' -and (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A51-6D2B-4E8A-9C11-5B7E2D4A9F10}_is1')) { $problemas += 'a versão anterior continua registrada' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Vortex\Vortex.exe") { $problemas += 'a versão anterior continua na pasta do usuário' }
+          if (-not (Test-Path "$env:APPDATA\VortexDownloader\manter-teste.json")) { $problemas += 'os dados do usuário foram apagados' }
+          $atalhos = @(Get-ChildItem "$env:PUBLIC\Desktop", ([Environment]::GetFolderPath('Desktop')) -Filter 'Vortex*.lnk' -ErrorAction SilentlyContinue)
+          if ($atalhos.Count -ne 1) { $problemas += "atalhos na área de trabalho: $($atalhos.Count) (esperado 1)" }
+          Select-String -Path instalacao.log -Pattern 'Removendo instalação anterior' | ForEach-Object { Write-Host $_.Line }
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          Copy-Item instalacao.log test-results\ -ErrorAction SilentlyContinue
+          if ($problemas) { throw ("Atualização: " + ($problemas -join '; ')) }
+          Write-Host "Instalado em $env:ProgramFiles\Vortex — dados mantidos$(if ($env:PREV -eq '1') { ', versão anterior removida' })."
+
+      - name: "Teste 2: autoteste do programa instalado"
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          Start-Process "$env:ProgramFiles\Vortex\Vortex.exe" -ArgumentList '--selftest', '--network' -Wait
+          $r = Get-Content "$env:TEMP\vortex-selftest.json" -Raw | ConvertFrom-Json
+          Copy-Item "$env:TEMP\vortex-selftest.json" test-results\
+          $r.checks | ConvertTo-Json -Depth 5 | Write-Host
+          if (-not $r.ok) { throw "Autoteste falhou" }
+          if (-not $r.checks.ffmpeg.value -or -not $r.checks.deno.value) { throw "FFmpeg ou Deno não encontrados pelo programa" }
+          if (-not $r.checks.sparse_file.value.sparse) { throw "O arquivo temporário não ficou esparso (risco de travar o disco)" }
+          if (-not $r.checks.update_check.value.ok) { throw "A verificação de atualizações pelos Releases não funcionou" }
+
+      - name: "Teste 3: abrir a janela real e conferir a interface"
+        shell: pwsh
+        env:
+          VORTEX_UITEST_URL: https://proof.ovh.net/files/100Mb.dat
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($path) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save($path); $g.Dispose(); $bmp.Dispose()
+          }
+          Remove-Item "$env:TEMP\vortex-uitest*" -ErrorAction SilentlyContinue
+          Start-Process "$env:ProgramFiles\Vortex\Vortex.exe" -ArgumentList '--uitest'
+          Start-Sleep -Seconds 13
+          Shot "test-results\1-boas-vindas.png"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:TEMP\vortex-uitest-ready"); $i++) { Start-Sleep -Seconds 1 }
+          Start-Sleep -Seconds 3
+          Shot "test-results\2-janela-principal.png"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:TEMP\vortex-uitest.json"); $i++) { Start-Sleep -Seconds 1 }
+          if (-not (Test-Path "$env:TEMP\vortex-uitest.json")) { throw "A janela não respondeu ao teste" }
+          Copy-Item "$env:TEMP\vortex-uitest.json" test-results\
+          $r = Get-Content "$env:TEMP\vortex-uitest.json" -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 5 | Write-Host
+          if (-not $r.ok) { throw "Teste da interface falhou" }
+          Start-Sleep -Seconds 4
+          Get-Process Vortex -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: "Teste 4: limpeza completa"
+        shell: cmd
+        env:
+          VORTEX_LIMPEZA_AUTO: "1"
+        run: tools\Limpar-Vortex.bat
+
+      - name: "Teste 4: conferir que nada sobrou"
+        shell: pwsh
+        run: |
+          $sobrou = @()
+          if (Get-Process Vortex -ErrorAction SilentlyContinue) { $sobrou += 'processo em execução' }
+          if (Test-Path "$env:ProgramFiles\Vortex") { $sobrou += 'pasta do programa' }
+          if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A51-6D2B-4E8A-9C11-5B7E2D4A9F10}_is1') { $sobrou += 'registro de desinstalação' }
+          if (Test-Path "$env:APPDATA\VortexDownloader") { $sobrou += 'dados do Vortex' }
+          if (Test-Path "$env:USERPROFILE\Downloads\Vortex\.vortex-temp") { $sobrou += 'partes temporárias' }
+          if (Get-ChildItem "$env:PUBLIC\Desktop", ([Environment]::GetFolderPath('Desktop')) -Filter 'Vortex*.lnk' -ErrorAction SilentlyContinue) { $sobrou += 'atalho' }
+          if ($sobrou) { throw ("Sobrou: " + ($sobrou -join ', ')) }
+          Write-Host "Limpeza completa: nada sobrou."
+
+      - name: Guardar resultados dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-dos-testes
+          path: test-results/
+
+      - name: SHA-256 do instalador e notas da versão
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem Output\Vortex-Setup-*.exe | Select-Object -First 1
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$($f.FullName).sha256", "$h  $($f.Name)")
+          $v = "${{ steps.ver.outputs.version }}"
+          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $out = @(); $inside = $false
+          foreach ($l in $lines) {
+            if ($l -match '^## ') { if ($inside) { break }; $inside = (($l.Substring(3) -split '\s')[0] -eq $v); continue }
+            if ($inside) { $out += $l }
+          }
+          if (-not $out) { $out = @('Correções e melhorias.') }
+          [IO.File]::WriteAllText("$PWD\notas.md", ($out -join "`n").Trim(), [Text.UTF8Encoding]::new($false))
+          Get-Content notas.md | Select-Object -First 5
+
+      - name: Disponibilizar instalador (Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vortex-Setup-${{ steps.ver.outputs.version }}
+          path: Output/*.exe
+
+      - name: Remover Releases que não pertencem ao histórico atual
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Só fica publicado o que foi gerado a partir deste histórico; versões de outros históricos são removidas.
+          $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          foreach ($t in $tags) {
+            if (-not $t) { continue }
+            $sha = git rev-parse --verify --quiet "refs/tags/$t^{commit}"
+            $nosso = $false
+            if ($sha) { git merge-base --is-ancestor $sha HEAD; $nosso = ($LASTEXITCODE -eq 0) }
+            if (-not $nosso) { gh release delete $t --cleanup-tag --yes --repo $env:GITHUB_REPOSITORY; Write-Host "removido: $t" }
+          }
+          exit 0
+
+      - name: Publicar em Releases
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Output/*.exe
+            Output/*.sha256
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          name: Vortex ${{ steps.ver.outputs.version }}
+          body_path: notas.md   # o próprio Vortex mostra estas notas no aviso de atualização

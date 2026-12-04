@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="popup">
+  <div class="glow" aria-hidden="true"></div>
+  <header>
+    <div class="brand"><img src="icons/icon32.png" alt="" width="20" height="20"><b>Vortex</b></div>
+    <span id="status" class="status"><span class="dot"></span><span id="status-text">Verificando…</span></span>
+  </header>
+
+  <div id="connect" class="connect" hidden>
+    <p id="connect-text"></p>
+    <button id="pair" class="primary">Conectar ao Vortex</button>
+  </div>
+
+  <section class="page">
+    <div class="host" id="host"></div>
+    <h1>Mídias nesta página <span id="total" class="mono"></span></h1>
+  </section>
+
+  <div class="filters" id="filters" role="group" aria-label="Tipos capturados"></div>
+  <div class="list" id="list"></div>
+
+  <footer>
+    <button id="page-video" class="ghost" title="Baixar o vídeo da página (Alt+Shift+V)">Vídeo da página</button>
+    <button id="send" class="primary">Baixar</button>
+  </footer>
+  <div class="foot-links"><a href="#" id="options">Opções</a><span id="msg"></span></div>
+  <script src="build.js"></script>
+  <script src="common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

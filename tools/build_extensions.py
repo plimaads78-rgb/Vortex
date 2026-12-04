@@ -1,0 +1,55 @@
+"""Gera as versões da extensão para Firefox e Tor Browser a partir da extensão do Chrome.
+
+Uso: python tools/build_extensions.py <pasta de saída>
+Cria: extension-firefox/ (pasta, para instalação manual), extension-firefox.xpi e extension-tor.xpi.
+"""
+import json
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "extension"
+IDS = {"firefox": "vortex@vortex.local", "tor": "vortex-tor@vortex.local"}
+
+
+def gecko_manifest(kind: str) -> dict:
+    m = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))
+    m["background"] = {"scripts": ["build.js", "common.js", "background.js"]}
+    m["browser_specific_settings"] = {"gecko": {"id": IDS[kind], "strict_min_version": "128.0"}}
+    if "options_page" in m:
+        m["options_ui"] = {"page": m.pop("options_page"), "open_in_tab": True}
+    perms = [p for p in m.get("permissions", [])]
+    if kind == "tor" and "proxy" not in perms:
+        perms.append("proxy")    # só para falar com o Vortex em 127.0.0.1 sem passar pela rede Tor
+    m["permissions"] = perms
+    if kind == "tor":
+        m["name"] = "Vortex Downloader (Tor)"
+    return m
+
+
+def build(kind: str, out: Path) -> Path:
+    folder = out / f"extension-{kind}"
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(SRC, folder, ignore=shutil.ignore_patterns("pair.json", "*.md"))
+    (folder / "manifest.json").write_text(json.dumps(gecko_manifest(kind), ensure_ascii=False, indent=2), encoding="utf-8")
+    (folder / "build.js").write_text(f'var VORTEX_BUILD = {{ browser: "{kind}" }};\n', encoding="utf-8")
+    xpi = out / f"extension-{kind}.xpi"
+    with zipfile.ZipFile(xpi, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(folder.rglob("*")):
+            if f.is_file():
+                z.write(f, f.relative_to(folder).as_posix())
+    return xpi
+
+
+def main():
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist")
+    out.mkdir(parents=True, exist_ok=True)
+    for kind in ("firefox", "tor"):
+        print("gerado:", build(kind, out))
+    shutil.rmtree(out / "extension-tor", ignore_errors=True)   # Tor só precisa do pacote .xpi
+
+
+if __name__ == "__main__":
+    main()

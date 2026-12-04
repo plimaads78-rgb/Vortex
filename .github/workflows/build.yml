@@ -276,14 +276,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Só fica publicado o que foi gerado a partir deste histórico; versões de outros históricos são removidas.
+          # Só fica publicado o que foi gerado a partir do histórico atual. As tags são buscadas de novo agora:
+          # outra compilação pode ter publicado uma versão enquanto esta rodava (essa versão fica).
+          git fetch --tags --force --quiet origin
           $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           foreach ($t in $tags) {
             if (-not $t) { continue }
             $sha = git rev-parse --verify --quiet "refs/tags/$t^{commit}"
-            $nosso = $false
-            if ($sha) { git merge-base --is-ancestor $sha HEAD; $nosso = ($LASTEXITCODE -eq 0) }
-            if (-not $nosso) { gh release delete $t --cleanup-tag --yes --repo $env:GITHUB_REPOSITORY; Write-Host "removido: $t" }
+            if (-not $sha) { Write-Host "mantido (tag não encontrada): $t"; continue }
+            git merge-base --is-ancestor $sha HEAD
+            if ($LASTEXITCODE -eq 0) { continue }
+            git merge-base --is-ancestor HEAD $sha
+            if ($LASTEXITCODE -eq 0) { Write-Host "mantido (versão mais nova): $t"; continue }
+            gh release delete $t --cleanup-tag --yes --repo $env:GITHUB_REPOSITORY; Write-Host "removido: $t"
           }
           exit 0
 

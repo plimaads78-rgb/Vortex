@@ -1,5 +1,47 @@
 # Registro de mudanças
 
+## 1.1.0 — 04/12/2026
+
+**Botão sobre os vídeos**
+- Fica oculto e surge quando o mouse chega perto do canto superior esquerdo do vídeo. Nas opções da extensão dá para
+  escolher "ao passar o mouse" ou "sempre visível".
+- Novo × para ocultar o botão naquele vídeo e menu ⋮ com "Ocultar neste site". O ícone do Vortex no navegador traz o
+  botão de volta.
+
+**Redes sociais e feeds**
+- No X, Instagram, TikTok, Facebook, Threads, Reddit e Bluesky, o vídeo baixado é sempre o do post em que você clicou,
+  inclusive em posts com citação e no visualizador de mídia. Quando não dá para identificar o post, o Vortex avisa em
+  vez de baixar outro vídeo.
+- Nomes com o @ do autor também no Instagram. Links que não são de um post usam o título da página, sem
+  "autor desconhecido", e a miniatura vem do próprio vídeo.
+- Players dentro de frames: o Vortex usa o arquivo de vídeo encontrado na página e o nomeia com o título da aba.
+
+**Imagens**
+- "Copiar endereço da imagem" (botão direito no navegador) baixa a imagem na hora, em Imagens. No X, vem na
+  resolução original.
+- "Salvar imagem como" volta a ser do navegador. Capturar imagens baixadas pelo navegador virou opção da extensão,
+  desligada por padrão.
+
+**Tor Browser**
+- A extensão instalada automaticamente se conecta ao Vortex e funciona nas janelas privadas do Tor Browser. A
+  conexão com o Vortex é testada num Tor Browser de verdade antes de cada publicação.
+- Firefox e Tor Browser recebem uma versão da extensão própria para eles.
+
+**Interface**
+- Configurações em janela flutuante: dá para arrastar pelo título e redimensionar pelo canto, ela lembra o tamanho e
+  a posição, e todas as abas têm o mesmo tamanho.
+- Com o painel de detalhes aberto, o topo, a faixa de destaque e a barra da lista se reorganizam sem sobreposição.
+- Ícones redesenhados com traço uniforme. A engrenagem de Configurações e o calendário do Agendador ficaram mais
+  claros.
+- A seleção de navegadores em "Onde usar o Vortex" não volta mais a se marcar sozinha.
+
+**Notificações**
+- Avisos simples duram 1,5 s e avisos com botão ("Link copiado → Baixar", "Concluído → Abrir") duram 4 s. Com o
+  mouse em cima, o aviso espera.
+- Novas opções: duração de cada tipo, canto da tela, quais eventos avisam, e botões para testar.
+- Cada link copiado é oferecido uma única vez, e links copiados pelo próprio Vortex não viram aviso.
+- A mini-janela mostra só o progresso dos downloads.
+
 ## 1.0.0 — 04/12/2026
 
 Primeira versão oficial do Vortex.

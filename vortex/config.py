@@ -53,6 +53,7 @@ def _defaults() -> dict:
         "autostart": False,
         "show_mini_window": True,
         "clipboard_monitor": True,
+        "copy_image_download": True,       # "Copiar endereço da imagem" no navegador baixa a imagem
         "game_mode": False,
         "group_by": "date",                # date | site | none
         # Vídeos
@@ -70,7 +71,11 @@ def _defaults() -> dict:
         "notify_start": True,
         "notify_finish": True,
         "notify_error": True,
-        "notify_seconds": 1.5,
+        "notify_seconds": 1.5,             # avisos simples
+        "notify_action_seconds": 4.0,      # avisos com botão (ex.: "Link copiado → Baixar")
+        "notify_hover_pause": True,        # o aviso espera enquanto o mouse estiver em cima
+        "notify_position": "br",           # br | tr | bl | tl
+        "notify_received": True,           # imagem baixada / recebido do navegador
         "sound_finish": True,
         "sound_error": True,
         "sound_finish_file": "",
@@ -87,6 +92,7 @@ def _defaults() -> dict:
         "list_columns": ["size", "progress", "speed", "status", "started", "finished"],
         "list_sort": {"key": "added", "dir": "desc"},
         "drawer_width": 380,
+        "settings_geom": None,             # posição e tamanho da janela de Configurações
         "list_view": "list",
         "grid_size": 210,
         # navegadores e rede Tor

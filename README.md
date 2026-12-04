@@ -26,10 +26,15 @@ ao Releases. O arquivo `.sha256` ao lado do instalador permite conferir a integr
 - Nomes legíveis (`@autor - resumo #tags` em redes sociais) e **Salvar como GIF**.
 - Motor de vídeo atualizado sozinho.
 
+**No navegador**
+- Botão **Baixar** que surge no canto superior esquerdo do vídeo, com painel de qualidade e formato.
+- Em feeds (X, Instagram, TikTok e outros), baixa sempre o vídeo do post em que você clicou.
+- "Copiar endereço da imagem" baixa a imagem na hora; "Salvar imagem como" continua no navegador.
+
 **Interface**
 - Lista com colunas ou grade de miniaturas, player e modo cinema, prévia ao passar o mouse.
 - `Ctrl+K` busca e comandos, `Ctrl+V` cola um link, arrastar links para a janela.
-- Mini-janela de progresso, avisos com sons personalizáveis e bandeja do sistema.
+- Mini-janela de progresso, avisos curtos e configuráveis (duração, posição, sons) e bandeja do sistema.
 
 ## Extensão do navegador
 

@@ -15,6 +15,18 @@
 
   $("options").addEventListener("click", (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); });
 
+  // botão oculto neste site (pelo menu ⋮ do botão): dá para trazer de volta daqui
+  const host = hostOf(tab?.url || "");
+  const hiddenList = (cfg.overlayHiddenSites || "").split(",").map((x) => x.trim().replace(/^www\./, "")).filter(Boolean);
+  if (host && hiddenList.some((h) => host === h || host.endsWith("." + h))) {
+    $("hidden-note").hidden = false;
+    $("unhide").addEventListener("click", async () => {
+      await chrome.runtime.sendMessage({ type: "show-site", host });
+      $("hidden-note").hidden = true;
+      if (tab?.id != null) chrome.tabs.reload(tab.id);
+    });
+  }
+
   // status
   const st = await chrome.runtime.sendMessage({ type: "status" });
   const status = $("status"), text = $("status-text");

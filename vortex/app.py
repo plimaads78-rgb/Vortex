@@ -14,6 +14,8 @@ def main():
 
     if "--selftest" in sys.argv:
         return selftest()
+    if "--geckotest" in sys.argv:
+        return geckotest(sys.argv[sys.argv.index("--geckotest") + 1])
 
     from . import log, winapi
     log.setup()
@@ -48,7 +50,7 @@ def main():
     server = BridgeServer(settings, on_add=service.bridge_add, on_show=service.show_request,
                           on_probe=service.bridge_probe, on_pair=service.request_pair,
                           on_prefs=service.bridge_prefs, media_path=service.media_path,
-                          media_key=service.media_key)
+                          media_key=service.media_key, on_hint=service.bridge_hint)
     try:
         server.start()
         service.media_base = f"http://127.0.0.1:{port}"
@@ -130,6 +132,69 @@ def selftest() -> int:
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
     return 0 if report["ok"] else 1
+
+
+def geckotest(root: str) -> int:
+    """Teste automático com um Tor Browser de verdade (sem a rede Tor ligada, como quem ainda não conectou):
+    instala a extensão pelo mesmo caminho do botão "Instalar", abre o navegador e confere se ela fala com o Vortex.
+    Grava vortex-geckotest.json no TEMP."""
+    import subprocess
+    from pathlib import Path
+
+    from . import browsers, log
+    from .config import Settings
+    from .server import BridgeServer
+    log.setup()
+    report: dict = {"root": root, "ok": False}
+    out = os.path.join(tempfile.gettempdir(), "vortex-geckotest.json")
+
+    def finish(code: int) -> int:
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        return code
+
+    settings = Settings()
+    hits: list = []
+    server = BridgeServer(settings, on_add=lambda d: {}, on_show=lambda *a: None,
+                          on_prefs=lambda data=None: (hits.append(dict(data or {})), {"ok": True, "ask": True})[1])
+    try:
+        server.start()
+    except OSError as e:
+        report["error"] = f"porta ocupada: {e}"
+        return finish(1)
+    tor_root = Path(root)
+    exe = tor_root / "Browser" / "firefox.exe"
+    profile = browsers.tor_profile(tor_root)
+    env = dict(os.environ, TOR_SKIP_LAUNCH="1", TOR_SKIP_CONTROLPORTTEST="1", MOZ_HEADLESS="1")
+    flags = 0x08000000 if sys.platform == "win32" else 0
+
+    def run_browser(seconds: float, until=None):
+        proc = subprocess.Popen([str(exe), "-headless", "-no-remote", "-profile", str(profile), "about:blank"],
+                                env=env, creationflags=flags)
+        t0 = time.time()
+        while time.time() - t0 < seconds and not (until and until()):
+            time.sleep(1)
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False) \
+            if sys.platform == "win32" else proc.kill()
+        time.sleep(3)
+        return round(time.time() - t0, 1)
+
+    if not profile.exists() or not (profile / "prefs.js").exists():   # primeira abertura cria o perfil
+        profile.mkdir(parents=True, exist_ok=True)
+        report["first_run_s"] = run_browser(25, until=lambda: (profile / "prefs.js").exists())
+    info = {"key": "tor", "name": "Tor Browser", "family": "tor", "profile": str(profile)}
+    report["install"] = browsers.install_gecko(info, settings)
+    try:
+        report["permissions_file"] = json.loads((profile / "extension-preferences.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        report["permissions_file"] = str(e)
+    report["browser_s"] = run_browser(90, until=lambda: bool(hits))
+    report["hello"] = hits[:3]
+    report["connected"] = bool(hits)
+    report["private_windows"] = bool(hits) and hits[0].get("incognito") is True
+    report["ok"] = report["connected"] and report["private_windows"] and bool(report["install"].get("ok"))
+    server.stop()
+    return finish(0 if report["ok"] else 1)
 
 
 class _NoSettings:

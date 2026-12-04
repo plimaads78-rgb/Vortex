@@ -3,6 +3,9 @@ if (typeof importScripts === "function") importScripts("build.js", "common.js");
 
 const MY_ID = chrome.runtime.id;
 const tabs = new Map(); // tabId -> Map(key -> mídia)
+// Firefox e Tor usam o pacote Manifest V2 (permissões de site garantidas na instalação): mesmas funções, outros nomes.
+const ACTION = chrome.action || chrome.browserAction;
+const SESSION = chrome.storage.session || chrome.storage.local;
 
 /* Configuração em memória: o capturador roda a cada resposta da rede e não pode ler o disco toda vez. */
 let cfgCache = null;
@@ -45,7 +48,7 @@ function nameFrom(url, disposition) {
 
 async function tabMedia(tabId) {
   if (!tabs.has(tabId)) {
-    const saved = (await chrome.storage.session.get(`media:${tabId}`))[`media:${tabId}`] || [];
+    const saved = (await SESSION.get(`media:${tabId}`))[`media:${tabId}`] || [];
     tabs.set(tabId, new Map(saved.map((m) => [m.key, m])));
   }
   return tabs.get(tabId);
@@ -57,10 +60,10 @@ function persist(tabId) {
   saveTimers.set(tabId, setTimeout(async () => {
     saveTimers.delete(tabId);
     const map = tabs.get(tabId); if (!map) return;
-    await chrome.storage.session.set({ [`media:${tabId}`]: [...map.values()].slice(-200) });
+    await SESSION.set({ [`media:${tabId}`]: [...map.values()].slice(-200) });
     const n = [...map.values()].filter((m) => m.type === "video" || m.type === "stream" || m.type === "audio").length;
-    chrome.action.setBadgeText({ tabId, text: n ? String(n) : "" });
-    chrome.action.setBadgeBackgroundColor({ tabId, color: "#e5202e" });
+    ACTION.setBadgeText({ tabId, text: n ? String(n) : "" });
+    ACTION.setBadgeBackgroundColor({ tabId, color: "#e5202e" });
   }, 300));
 }
 
@@ -93,9 +96,9 @@ chrome.webRequest.onHeadersReceived.addListener(async (d) => {
 }, { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "object", "other", "image"] }, ["responseHeaders"]);
 
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === "loading" && info.url) { tabs.set(tabId, new Map()); chrome.storage.session.remove(`media:${tabId}`); chrome.action.setBadgeText({ tabId, text: "" }); }
+  if (info.status === "loading" && info.url) { tabs.set(tabId, new Map()); SESSION.remove(`media:${tabId}`); ACTION.setBadgeText({ tabId, text: "" }); }
 });
-chrome.tabs.onRemoved.addListener((tabId) => { tabs.delete(tabId); chrome.storage.session.remove(`media:${tabId}`); });
+chrome.tabs.onRemoved.addListener((tabId) => { tabs.delete(tabId); SESSION.remove(`media:${tabId}`); });
 
 /* ------------------------------------------------------------ análise do vídeo (o que mandar ao Vortex) */
 async function buildProbe(tabId, msg, sender) {
@@ -114,9 +117,12 @@ async function buildProbe(tabId, msg, sender) {
   if (msg.frame && !msg.top) push({ url: msg.frame, type: "frame", own: true });
   for (let i = 0; f && f.parentFrameId > 0 && i < 6; i++) { f = byId.get(f.parentFrameId); if (f) push({ url: f.url, type: "frame" }); }
   for (const fr of frames) if (fr.frameId !== 0) push({ url: fr.url, type: "frame" });
-  const map = await tabMedia(tabId);
-  [...map.values()].filter((m) => m.type === "stream" || m.type === "video").sort((a, b) => (b.size || 0) - (a.size || 0))
-    .slice(0, 6).forEach((m) => push({ url: m.url, type: m.type, size: m.size, mime: m.mime || "" }));
+  // Num feed (X, Instagram…), as mídias capturadas na aba são de vários posts: só o post certo vale.
+  if (!(msg.feed && msg.top)) {
+    const map = await tabMedia(tabId);
+    [...map.values()].filter((m) => m.type === "stream" || m.type === "video").sort((a, b) => (b.size || 0) - (a.size || 0))
+      .slice(0, 6).forEach((m) => push({ url: m.url, type: m.type, size: m.size, mime: m.mime || "" }));
+  }
   return { url: page, page, title, candidates: candidates.slice(0, 16), network: IS_TOR ? "tor" : "" };
 }
 
@@ -179,6 +185,31 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({ online, paired, overlay: cfg.overlay });
       }
       case "config": return reply(await getConfig());
+      case "ctx-image": {
+        // Botão direito numa imagem: "Copiar endereço" faz o Vortex baixar; "Salvar imagem como" continua no navegador.
+        const urls = (msg.urls || []).filter((u) => /^https?:/i.test(u)).slice(0, 4);
+        if (!urls.length) return reply(false);
+        urls.forEach(rememberCtx);
+        const page = msg.page || sender.tab?.url || "";
+        vortexCall("/hint", { kind: "image", urls, page, referer: page, title: sender.tab?.title || "",
+          cookies: await cookieHeader(urls[0]), userAgent: navigator.userAgent, network: IS_TOR ? "tor" : "" }).catch(() => {});
+        return reply(true);
+      }
+      case "hide-site": {
+        const cfg = await getConfig();
+        const list = cfg.overlayHiddenSites.split(",").map((x) => x.trim()).filter(Boolean);
+        if (msg.host && !list.includes(msg.host)) list.push(msg.host);
+        await chrome.storage.local.set({ overlayHiddenSites: list.join(", ") });
+        return reply(true);
+      }
+      case "show-site": {
+        const cfg = await getConfig();
+        const host = String(msg.host || "").replace(/^www\./, "");
+        const list = cfg.overlayHiddenSites.split(",").map((x) => x.trim()).filter((h) => h && h.replace(/^www\./, "") !== host && !host.endsWith("." + h.replace(/^www\./, "")));
+        await chrome.storage.local.set({ overlayHiddenSites: list.join(", ") });
+        return reply(true);
+      }
+      case "open-options": chrome.runtime.openOptionsPage(); return reply(true);
       default: return reply(null);
     }
   })();
@@ -199,20 +230,32 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === "install") chrome.runtime.openOptionsPage();
 });
 
+/* Página ou frame de player: analisa como o botão faz (post do feed, frames, arquivo de vídeo real encontrado). */
+async function smartAdd(tab, info, extra = {}) {
+  const referer = tab?.url || "";
+  const frame = info.frameUrl || "";
+  const req = await buildProbe(tab?.id ?? -1, { page: referer, frame, top: !frame, feed: false }, { frameId: info.frameId || 0 });
+  const res = await vortexCall("/probe", req);
+  const meta = { page_title: tab?.title || "", title: tab?.title || "", page_url: referer };
+  if (res && res.ok && res.kind === "file") return addToVortex({ url: res.url, referer, page: referer, mode: "http", meta: { ...meta, title: res.title }, ...extra });
+  if (res && res.ok) return addToVortex({ url: res.source || res.url, page: res.page || referer, mode: "video", meta: { ...meta, title: res.title, thumbnail: res.thumbnail }, ...extra });
+  return addToVortex({ url: frame || info.pageUrl || referer, page: referer, mode: "video", meta, ...extra });
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const referer = tab?.url || "";
   if (info.menuItemId === "vortex-gif") {
     const meta = { page_title: tab?.title || "", title: tab?.title || "" };
     const direct = info.srcUrl && /^https?:/i.test(info.srcUrl);
-    // Vídeo de streaming (blob:) não tem arquivo direto: baixa pela página e converte.
-    if (!direct) return addToVortex({ url: info.frameUrl || info.pageUrl || referer, page: referer, mode: "video", convert: "gif", meta });
+    // Vídeo de streaming (blob:) não tem arquivo direto: acha o vídeo da página e converte.
+    if (!direct) return smartAdd(tab, info, { convert: "gif" });
     return addToVortex({ url: info.srcUrl, referer, page: referer, mode: "http", convert: "gif", meta });
   }
   if (info.menuItemId === "vortex-link" && info.linkUrl) addToVortex({ url: info.linkUrl, referer, page: referer, mode: "auto" });
   else if (info.menuItemId === "vortex-media" && info.srcUrl) {
-    if (/^(blob|data):/.test(info.srcUrl)) addToVortex({ url: info.pageUrl || referer, page: referer, mode: "video" });
+    if (/^(blob|data):/.test(info.srcUrl)) smartAdd(tab, info);
     else addToVortex({ url: info.srcUrl, referer, page: referer, mode: info.mediaType === "image" ? "http" : "auto" });
-  } else if (info.menuItemId === "vortex-page") addToVortex({ url: info.frameUrl || info.pageUrl || referer, page: referer, mode: "video" });
+  } else if (info.menuItemId === "vortex-page") smartAdd(tab, info);
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
@@ -223,6 +266,14 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 /* ------------------------------------------------------------ captura de downloads do navegador */
 const extOf = (name) => (/\.([a-z0-9]{1,8})$/i.exec(name || "")?.[1] || "").toLowerCase();
+const IMAGE_EXT = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg", "ico", "heic", "tif", "tiff", "jfif"]);
+const ctxImages = new Map();   // imagens clicadas com o botão direito há pouco (url -> quando)
+function rememberCtx(url) {
+  const now = Date.now();
+  for (const [u, t] of ctxImages) if (now - t > 120000) ctxImages.delete(u);
+  if (url) ctxImages.set(url, now);
+}
+const fromImageMenu = (...urls) => urls.some((u) => u && ctxImages.has(u) && Date.now() - ctxImages.get(u) < 120000);
 
 chrome.downloads.onCreated.addListener(async (item) => {
   const cfg = await cachedConfig();
@@ -232,6 +283,10 @@ chrome.downloads.onCreated.addListener(async (item) => {
   if (!/^https?:/i.test(url) || item.state !== "in_progress") return;
   if (cfg.minSizeKB > 0 && item.totalBytes > 0 && item.totalBytes < cfg.minSizeKB * 1024) return;
   const name = (item.filename || "").split(/[\\/]/).pop();
+  // "Salvar imagem como…" (e imagens em geral, salvo se você ligar nas opções) não vão para o Vortex.
+  if (fromImageMenu(item.url, item.finalUrl)) return;
+  let pathExt = ""; try { pathExt = extOf(new URL(url).pathname); } catch { /* ignora */ }
+  if (!cfg.captureImages && (/^image\//i.test(item.mime || "") || IMAGE_EXT.has(extOf(name)) || IMAGE_EXT.has(pathExt))) return;
   const ignored = cfg.ignoreExts.split(",").map((e) => e.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
   let ext = extOf(name); try { ext = ext || extOf(new URL(url).pathname); } catch { /* ignora */ }
   if (ext && ignored.includes(ext)) return;
@@ -257,7 +312,18 @@ chrome.downloads.onCreated.addListener(async (item) => {
     const p = await r.json();
     if (p && p.token) await chrome.storage.local.set({ token: p.token, port: p.port || cfg.port });
   } catch { /* sem pareamento embutido */ }
+  hello();
 })();
+
+async function hello() {
+  const cfg = await getConfig();
+  if (!cfg.token) return;
+  let incognito = null;
+  try { if (typeof browser !== "undefined" && browser.extension && browser.extension.isAllowedIncognitoAccess) incognito = await browser.extension.isAllowedIncognitoAccess(); } catch { /* */ }
+  const res = await vortexCall("/prefs", { hello: true, browser: browserName(), version: chrome.runtime.getManifest().version, incognito });
+  if (res.ok) prefsCache = { at: Date.now(), data: res };
+}
+if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { hello(); });
 
 // No Tor Browser, tudo — inclusive 127.0.0.1 — vai para a rede Tor, que recusa o próprio computador.
 // Só as chamadas desta extensão para o Vortex saem direto; as páginas continuam sem acesso ao seu computador.

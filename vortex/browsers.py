@@ -220,14 +220,35 @@ def install_gecko(info: dict, settings) -> dict:
     _xpi_with_pairing(src, ext_dir / f"{ext_id}.xpi", str(settings.get("token")), int(settings.get("server_port")))
     _write_prefs(profile, {"xpinstall.signatures.required": False, "extensions.autoDisableScopes": 0,
                            "extensions.enabledScopes": 15})
-    # o navegador reconstrói a lista de extensões ao abrir
-    for name in ("extensions.json", "addonStartup.json.lz4"):
-        try:
-            (profile / name).unlink()
-        except OSError:
-            pass
+    _allow_private_windows(profile, ext_id)
+    # o navegador relê a pasta de extensões ao abrir (a lista das outras extensões, como a do Tor, fica intacta)
+    try:
+        (profile / "addonStartup.json.lz4").unlink()
+    except OSError:
+        pass
     log.info("extensão instalada em %s (%s)", info["name"], profile)
     return {"ok": True, "auto": True}
+
+
+def _allow_private_windows(profile: Path, ext_id: str):
+    """O Tor Browser só abre janelas privadas; sem esta permissão a extensão não age nas páginas dele.
+    É a mesma marca que o Firefox grava ao ligar "Executar em janelas privadas" em about:addons."""
+    path = profile / "extension-preferences.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    rec = data.get(ext_id) if isinstance(data.get(ext_id), dict) else {}
+    perms = list(rec.get("permissions") or [])
+    if "internal:privateBrowsingAllowed" not in perms:
+        perms.append("internal:privateBrowsingAllowed")
+    data[ext_id] = {"permissions": perms, "origins": list(rec.get("origins") or []),
+                    "data_collection": list(rec.get("data_collection") or [])}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def launch(info: dict):

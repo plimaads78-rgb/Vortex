@@ -2,7 +2,9 @@
   const $ = (id) => document.getElementById(id);
   const cfg = await getConfig();
   $("overlay").checked = cfg.overlay;
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === (cfg.overlayMode || "float");
+  const mode = ["hover", "always"].includes(cfg.overlayMode) ? cfg.overlayMode : "hotcorner";
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === mode;
+  $("capture-images").checked = !!cfg.captureImages;
   $("hidden-sites").value = cfg.overlayHiddenSites;
   $("intercept").checked = cfg.intercept;
   $("min-size").value = cfg.minSizeKB;
@@ -28,7 +30,8 @@
   $("save").addEventListener("click", async () => {
     await chrome.storage.local.set({
       overlay: $("overlay").checked,
-      overlayMode: (document.querySelector('input[name="mode"]:checked') || {}).value || "float",
+      overlayMode: (document.querySelector('input[name="mode"]:checked') || {}).value || "hotcorner",
+      captureImages: $("capture-images").checked,
       overlayHiddenSites: $("hidden-sites").value.trim(),
       intercept: $("intercept").checked,
       minSizeKB: Math.max(0, Number($("min-size").value) || 0),
@@ -36,7 +39,7 @@
       ignoreExts: $("ignore-exts").value.trim(),
       port: Number($("port").value) || VORTEX_DEFAULTS.port,
     });
-    show("Opções salvas. Recarregue as páginas abertas para aplicar ao botão.", true);
+    show("Opções salvas.", true);
   });
   refresh();
 })();

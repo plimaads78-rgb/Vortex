@@ -6,8 +6,9 @@ const VORTEX_DEFAULTS = {
   minSizeKB: 0,
   ignoreExts: "",
   overlay: true,
-  overlayMode: "float",        // "float" (arrastável, como o IDM) | "player" | "corner"
+  overlayMode: "hotcorner",    // "hotcorner" (perto do canto superior esquerdo) | "hover" | "always"
   overlayHiddenSites: "",
+  captureImages: false,        // imagens baixadas pelo navegador ficam com ele ("Salvar imagem como")
   filters: { video: true, audio: true, doc: true, image: false },
   imageMinKB: 80,
 };

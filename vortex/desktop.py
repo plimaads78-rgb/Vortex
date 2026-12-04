@@ -47,8 +47,7 @@ class Api:
 
     def mini_state(self, last_event=0):
         active = [self._svc.item_view(i) for i in self._m.items if i.status == "downloading"]
-        events = [e for e in self._svc.events_since(int(last_event or 0))
-                  if e["kind"] in ("clipboard", "browser_added", "completed")]
+        events = []   # avisos ficam no cartão de notificação; a mini-janela mostra só o progresso
         return {"items": active, "events": events, "visible": self._app._mini_visible}
 
     # downloads
@@ -138,6 +137,7 @@ class Api:
         return res[0] if res else ""
 
     def copy_text(self, text):
+        self._svc.ignore_clipboard(str(text or ""))
         if winapi.IS_WIN:
             subprocess.run("clip", input=str(text).encode("utf-16-le"), check=False,
                            creationflags=0x08000000)
@@ -264,8 +264,22 @@ class Api:
         return True
 
     # notificações
+    def toast_hover(self, on=False):
+        self._app.toast_hover(bool(on))
+        return True
+
+    def toast_action(self, kind="", value=""):
+        """Botão do cartão: "Baixar" no aviso de link copiado."""
+        self._app.hide_toast()
+        if kind == "offer" and value:
+            self._app.show_main()
+            self._svc.push("open_add", {"url": str(value)})
+        return True
+
     def toast_click(self, item_id="", kind=""):
         self._app.hide_toast()
+        if kind == "offer":
+            return self.toast_action("offer", item_id)
         item = self._m.get(item_id) if item_id else None
         if item and kind == "completed" and item.save_path and Path(item.save_path).exists():
             open_path(item.save_path)
@@ -276,6 +290,9 @@ class Api:
         return True
 
     def test_notification(self, kind="completed"):
+        if kind == "offer":
+            self._app.on_notice("offer", {"url": "https://exemplo.com/video.mp4", "site": "exemplo.com", "video": True}, force=True)
+            return True
         fake = {"id": "", "name": "Exemplo de notificação.mp4", "site": "vortex", "total": 52_428_800,
                 "thumbnail": "", "error": "Link expirado", "status": kind}
         self._app.on_toast(kind, fake, force=True)
@@ -324,10 +341,13 @@ class DesktopApp:
         self._hwnds: dict[str, int] = {}
         self._toast_visible = False
         self._toast_timer = None
+        self._toast_deadline = 0.0
+        self._toast_left = 0.0
         service.on_show_main = self.show_main
         service.on_show_mini = self.show_mini
         service.on_quit = self.quit
         service.on_toast = self.on_toast
+        service.on_notice = self.on_notice
 
     # ------------------------------------------------------------ janelas
     def run(self, debug: bool = False):
@@ -391,21 +411,48 @@ class DesktopApp:
             return
         if self.service.ui_focused and not force:
             return  # a janela principal já mostra o aviso dentro dela
-        seconds = max(0.8, min(10.0, float(s.get("notify_seconds") or 1.5)))
         name = view.get("name") or ""
         data = {"id": view.get("id", ""), "kind": kind, "name": name, "site": view.get("site", ""),
                 "size": _fmt_size(view.get("total") or 0), "thumbnail": view.get("thumbnail", ""),
-                "error": view.get("error", ""), "seconds": seconds,
+                "error": view.get("error", ""),
                 "ext": (Path(name).suffix[1:5].upper() if Path(name).suffix else "")}
+        # concluído e erro têm o que fazer (abrir, ver detalhes): ficam o tempo dos avisos com botão
+        self._show_card(data, self._seconds(action=kind in ("completed", "error")))
+
+    def on_notice(self, kind: str, data: dict, force: bool = False):
+        """Avisos sem download em andamento: link copiado (com "Baixar") e imagem baixada pelo endereço copiado."""
+        s = self.service.settings
+        if not self.toast or (self.service.ui_focused and not force):
+            return
+        if kind == "image" and not s.get("notify_received", True) and not force:
+            return
+        if kind == "offer":
+            card = {"id": data.get("url", ""), "kind": "offer", "name": data.get("site") or data.get("url", ""),
+                    "site": data.get("url", ""), "video": bool(data.get("video")), "action": "Baixar"}
+            self._show_card(card, self._seconds(action=True))
+        elif kind == "image":
+            card = {"id": data.get("id", ""), "kind": "image", "name": data.get("name", ""),
+                    "site": ("já estava na sua lista · " if data.get("already") else "") + str(data.get("site") or ""), "ext": "IMG"}
+            self._show_card(card, self._seconds(action=False))
+
+    def _seconds(self, action: bool) -> float:
+        s = self.service.settings
+        if action:
+            return max(2.0, min(15.0, float(s.get("notify_action_seconds") or 4)))
+        return max(0.8, min(10.0, float(s.get("notify_seconds") or 1.5)))
+
+    def _show_card(self, data: dict, seconds: float):
+        data = {**data, "seconds": seconds}
         payload = json.dumps(data, ensure_ascii=False)
+        corner = str(self.service.settings.get("notify_position") or "br")
 
         def _show():
             hwnd = self._hwnd_of("toast")
             stack = 0
-            if self._mini_visible:
+            if self._mini_visible and corner == "br":
                 mini = winapi.window_rect(self._hwnd_of("mini"))
                 stack = (mini[3] - mini[1] + 10) if mini else 0
-            pos = self._corner_position(hwnd, stack)
+            pos = self._corner_position(hwnd, stack, corner)
             if pos:
                 winapi.move_window(hwnd, *pos)
             self.toast.evaluate_js(f"window.vxShow && window.vxShow({payload})")
@@ -413,11 +460,27 @@ class DesktopApp:
                 self._toast_visible = True
                 winapi.show_no_activate(hwnd) if hwnd else self.toast.show()
         self._ui(_show)
+        self._arm_toast(seconds)
+
+    def _arm_toast(self, seconds: float):
         if self._toast_timer:
             self._toast_timer.cancel()
+        self._toast_deadline = time.monotonic() + seconds
         self._toast_timer = threading.Timer(seconds, self.hide_toast)
         self._toast_timer.daemon = True
         self._toast_timer.start()
+
+    def toast_hover(self, on: bool):
+        """Com o mouse em cima o aviso espera; ao sair, termina o tempo que faltava."""
+        if not self._toast_visible or not self.service.settings.get("notify_hover_pause", True):
+            return
+        if on:
+            if self._toast_timer:
+                self._toast_timer.cancel()
+                self._toast_timer = None
+            self._toast_left = max(0.6, self._toast_deadline - time.monotonic())
+        else:
+            self._arm_toast(max(1.0, self._toast_left or 1.0))
 
     def hide_toast(self):
         if self.toast and self._toast_visible:
@@ -519,14 +582,16 @@ class DesktopApp:
                 winapi.hide_window(hwnd) if hwnd else self.mini.hide()
             self._ui(_do)
 
-    def _corner_position(self, hwnd: int, stack: int):
-        """Canto inferior direito da área útil (acima da barra de tarefas), em pixels reais da tela."""
+    def _corner_position(self, hwnd: int, stack: int, corner: str = "br"):
+        """Canto escolhido da área útil (fora da barra de tarefas), em pixels reais da tela."""
         area, rect = winapi.work_area(), winapi.window_rect(hwnd)
         if not area or not rect:
             return None
         w, h = rect[2] - rect[0], rect[3] - rect[1]
         margin = max(12, round(h * 0.18))
-        return area[2] - w - margin, area[3] - h - margin - stack
+        x = area[0] + margin if corner in ("bl", "tl") else area[2] - w - margin
+        y = area[1] + margin if corner in ("tr", "tl") else area[3] - h - margin - stack
+        return x, y
 
     def _uitest(self):
         """Teste automático no Windows: confere a ponte interface <-> Python e grava um JSON no TEMP."""
@@ -566,6 +631,18 @@ class DesktopApp:
             self.on_toast("completed", {"id": "", "name": "Teste do aviso.mp4", "site": "vortex", "total": 1024}, force=True)
             time.sleep(1.0)
             report["checks"]["toast"] = self.toast.evaluate_js("document.getElementById('n').textContent") if self.toast else None
+            # aviso com botão ("Link copiado → Baixar") e o mesmo link copiado de novo não repete o aviso
+            self.on_notice("offer", {"url": "https://exemplo.com/video.mp4", "site": "exemplo.com", "video": True}, force=True)
+            time.sleep(0.8)
+            report["checks"]["toast_action"] = self.toast.evaluate_js("document.getElementById('act').hidden ? '' : document.getElementById('act').textContent") if self.toast else None
+            last_id = self.service.events[-1]["id"] if self.service.events else 0
+            self.service.clipboard_changed("https://exemplo.com/arquivo-teste.zip")
+            self.service.clipboard_changed("https://exemplo.com/outro.zip")
+            self.service.clipboard_changed("https://exemplo.com/arquivo-teste.zip")
+            report["checks"]["clipboard_offers"] = sum(1 for e in self.service.events_since(last_id) if e["kind"] == "clipboard")
+            self.service.bridge_hint({"urls": ["http://127.0.0.1:9/imagem-teste.jpg"], "page": "http://127.0.0.1:9/", "title": "Página"})
+            self.service.clipboard_changed("http://127.0.0.1:9/imagem-teste.jpg")
+            report["checks"]["copied_image_added"] = any(i.url == "http://127.0.0.1:9/imagem-teste.jpg" for i in self.service.manager.items)
             report["checks"]["update_check"] = self.service.updater.check(manual=False)
             # pedido de conexão de uma extensão: a janela tem de vir para a frente sem congelar
             answers = []
@@ -588,6 +665,8 @@ class DesktopApp:
             report["ok"] = (bool(report["checks"]["api_ready"]) and report["checks"]["rows_rendered"] >= 2
                             and report["checks"]["unchanged_list_not_resent"] and report["checks"]["ui_hangs"] == 0
                             and report["checks"]["list_columns"] >= 3 and report["checks"]["toast"] == "Teste do aviso.mp4"
+                            and report["checks"]["toast_action"] == "Baixar" and report["checks"]["clipboard_offers"] == 2
+                            and report["checks"]["copied_image_added"]
                             and report["checks"]["responds_after_pair"] and report["checks"]["pair_modals"] == 1
                             and report["checks"]["pair_answers"] == [False, False] and report["checks"]["responds_end"])
             open(os.path.join(tempfile.gettempdir(), "vortex-uitest-ready"), "w").close()

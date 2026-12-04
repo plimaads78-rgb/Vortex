@@ -15,12 +15,19 @@ IDS = {"firefox": "vortex@vortex.local", "tor": "vortex-tor@vortex.local"}
 
 
 def gecko_manifest(kind: str) -> dict:
+    """Firefox e Tor Browser recebem a extensão em Manifest V2: lá as permissões de site são concedidas na
+    instalação (no V3 o Firefox exige um clique do usuário) e o script de fundo fica sempre ativo — o que o
+    Tor Browser precisa para deixar só a conversa com o Vortex sair direto para 127.0.0.1."""
     m = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))
-    m["background"] = {"scripts": ["build.js", "common.js", "background.js"]}
-    m["browser_specific_settings"] = {"gecko": {"id": IDS[kind], "strict_min_version": "128.0"}}
+    m["manifest_version"] = 2
+    m["background"] = {"scripts": ["build.js", "common.js", "background.js"], "persistent": True}
+    m["browser_specific_settings"] = {"gecko": {"id": IDS[kind], "strict_min_version": "115.0"}}
     if "options_page" in m:
         m["options_ui"] = {"page": m.pop("options_page"), "open_in_tab": True}
-    perms = [p for p in m.get("permissions", [])]
+    if "action" in m:
+        m["browser_action"] = m.pop("action")
+    perms = [p for p in m.get("permissions", []) if p not in ("webNavigation",)] + ["webNavigation"]
+    perms += [h for h in m.pop("host_permissions", []) if h not in perms]
     if kind == "tor" and "proxy" not in perms:
         perms.append("proxy")    # só para falar com o Vortex em 127.0.0.1 sem passar pela rede Tor
     m["permissions"] = perms

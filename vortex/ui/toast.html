@@ -24,30 +24,48 @@
   .s { font-size: 11.5px; color: #a9a9b0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .err { --accent: #f5a524; }
   .done { --accent: #ededf0; }
-  .start { --accent: #e5202e; }
+  .start, .offer { --accent: #e5202e; }
+  .image { --accent: #ededf0; }
+  .card.paused .life { animation-play-state: paused; }
+  .act { margin-left: auto; flex-shrink: 0; height: 32px; padding: 0 14px; border-radius: 9px; border: 0; background: #e5202e; color: #fff;
+    font: 700 12.5px Manrope, "Segoe UI", system-ui, sans-serif; cursor: pointer; }
+  .act:hover { background: #f0303d; }
+  .act[hidden] { display: none; }
+  .txt { flex: 1; }
 </style>
 </head>
 <body>
-<div class="card" id="card"><div class="life" id="life"></div><div class="thumb" id="thumb"></div><div class="txt"><div class="k" id="k"></div><div class="n" id="n"></div><div class="s" id="s"></div></div></div>
+<div class="card" id="card"><div class="life" id="life"></div><div class="thumb" id="thumb"></div><div class="txt"><div class="k" id="k"></div><div class="n" id="n"></div><div class="s" id="s"></div></div><button class="act" id="act" type="button" hidden></button></div>
 <script>
 "use strict";
 let current = null;
 const $ = (id) => document.getElementById(id);
+const LABEL = { error: "Falhou", completed: "Concluído", started: "Baixando", image: "Imagem baixada" };
+const CLS = { error: "err", completed: "done", started: "start", offer: "offer", image: "image" };
+const DOWN = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ff4d5a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
 window.vxShow = (d) => {
   current = d;
   const card = $("card");
-  card.className = "card " + (d.kind === "error" ? "err" : d.kind === "completed" ? "done" : "start");
+  card.className = "card " + (CLS[d.kind] || "start");
   card.style.setProperty("--life", `${d.seconds || 1.5}s`);
   const life = $("life"); life.style.animation = "none"; void life.offsetWidth; life.style.animation = "";
-  $("k").textContent = d.kind === "error" ? "Falhou" : d.kind === "completed" ? "Concluído" : "Baixando";
+  $("k").textContent = d.kind === "offer" ? (d.video ? "Vídeo copiado" : "Link copiado") : (LABEL[d.kind] || "Vortex");
   $("n").textContent = d.name || "";
-  $("s").textContent = d.kind === "error" ? (d.error || "") : [d.site, d.size].filter(Boolean).join(" · ");
+  $("s").textContent = d.kind === "error" ? (d.error || "") : d.kind === "offer" ? (d.site || "") : [d.site, d.size].filter(Boolean).join(" · ");
   const th = $("thumb");
   th.style.backgroundImage = d.thumbnail ? `url("${String(d.thumbnail).replace(/"/g, "%22")}")` : "";
-  th.textContent = d.thumbnail ? "" : (d.ext || "");
+  th.innerHTML = d.thumbnail ? "" : d.kind === "offer" ? DOWN : (d.ext || "");
+  const act = $("act"); act.hidden = !d.action; act.textContent = d.action || "";
 };
+const api = () => window.pywebview && window.pywebview.api;
+document.body.addEventListener("mouseenter", () => { $("card").classList.add("paused"); api() && api().toast_hover(true); });
+document.body.addEventListener("mouseleave", () => { $("card").classList.remove("paused"); api() && api().toast_hover(false); });
+$("act").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (current && api()) api().toast_action(current.kind || "", current.id || "");
+});
 document.body.addEventListener("click", () => {
-  if (current && window.pywebview) window.pywebview.api.toast_click(current.id || "", current.kind || "");
+  if (current && api()) api().toast_click(current.id || "", current.kind || "");
 });
 </script>
 </body>

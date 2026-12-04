@@ -91,16 +91,25 @@ def clean_page_title(page_title: str) -> str:
     return t
 
 
+_HANDLE = re.compile(r"[A-Za-z0-9_.]{2,40}")
+
+
+def _author(info: dict) -> str:
+    """@usuário quando existe (X: uploader_id; Instagram: channel; TikTok/Reddit: uploader); senão o nome exibido."""
+    for key in ("uploader_id", "uploader", "channel"):
+        v = str(info.get(key) or "").strip().lstrip("@")
+        if v and _HANDLE.fullmatch(v) and not v.isdigit():
+            return "@" + v
+    return _clean(info.get("uploader") or info.get("channel") or "")
+
+
 def social_name(info: dict) -> str:
-    handle = str(info.get("uploader_id") or "").strip().lstrip("@")
-    author = f"@{handle}" if handle and not re.fullmatch(r"\d+", handle) else _clean(info.get("uploader") or "")
-    if not author:
-        author = _clean(info.get("channel") or "") or "autor desconhecido"
+    author = _author(info)
     text = _clean(info.get("description") or "")
     title = _clean(info.get("title") or "")
     if not text:
         # O X monta o título como "Nome - texto"; o Instagram como "Video by fulano".
-        text = re.sub(r"^(video|reel|post) by \S+$", "", title, flags=re.I)
+        text = re.sub(r"^(video|reel|post|photo) by .+$", "", title, flags=re.I)
         uploader = _clean(info.get("uploader") or "")
         if uploader and text.lower().startswith(uploader.lower() + " - "):
             text = text[len(uploader) + 3:]
@@ -117,6 +126,8 @@ def social_name(info: dict) -> str:
     summary = _MENTION_PREFIX.sub("", _clean(summary))
     summary = _clean(summary.split("\n")[0])
     summary = _cut(summary, SUMMARY_MAX)
+    if not author:
+        return ""                              # sem autor (link que não é de um post): o título da página é melhor
     name = author + (f" - {summary}" if summary else "")
     for t in tags:
         piece = f" #{t}"
@@ -142,7 +153,9 @@ def build(info: dict, page_url: str = "", page_title: str = "") -> str:
     """Nome final (sem extensão) para um vídeo/áudio; "" quando não há o que usar."""
     url = str(info.get("webpage_url") or info.get("original_url") or "") or page_url
     if is_social(url, str(info.get("extractor_key") or info.get("extractor") or "")) or is_social(page_url):
-        return win_safe(social_name(info))
+        name = social_name(info)
+        if name:
+            return win_safe(name)
     return win_safe(page_name(info, page_title))
 
 

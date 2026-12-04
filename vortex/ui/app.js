@@ -5,20 +5,24 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const ico = (d, w = 15, sw = 2) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
-  play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5l13 7.5-13 7.5z"/></svg>',
-  pause: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/></svg>',
-  folder: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M3 18.5V6h6.5l2 2.5H21v10z"/></svg>',
-  open: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg>',
-  more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
-  close: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-  check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
-  warn: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3 2 20h20L12 3zM12 10v4M12 17.5v.5"/></svg>',
+  play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.2c0-.8.9-1.3 1.6-.9l11.5 7.3c.6.4.6 1.4 0 1.8L8.6 19.7c-.7.4-1.6-.1-1.6-.9z"/></svg>',
+  pause: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>',
+  folder: ico('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>', 15, 1.9),
+  open: ico('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>', 15, 1.9),
+  more: ico('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>', 15, 2.6),
+  close: ico('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 14, 2.2),
+  check: ico('<path d="M20 6 9 17l-5-5"/>', 15, 2.5),
+  warn: ico('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>', 15, 2),
   star: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>',
-  clock: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-  link: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>',
-  expand: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
+  clock: ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 12, 2.3),
+  link: ico('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>', 15, 2),
+  expand: ico('<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>', 14, 2.1),
   grip: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+  download: ico('<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>', 15, 2.1),
+  trash: ico('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', 15, 1.9),
+  settings: ico('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>', 15, 1.9),
 };
 
 const S = {
@@ -672,7 +676,12 @@ function fitPlayer(box) {
 }
 
 /* Painel de detalhes redimensionável (arraste a borda esquerda) e modo cinema. */
-function applyDrawerWidth() { const w = Math.max(320, Math.min(900, +S.settings.drawer_width || 380)); document.documentElement.style.setProperty("--drawer-w", `${w}px`); }
+function applyDrawerWidth() {
+  const room = Math.max(320, innerWidth - 224 - 460);   // a lista sempre fica com pelo menos ~460 px
+  const w = Math.max(320, Math.min(900, room, +S.settings.drawer_width || 380));
+  document.documentElement.style.setProperty("--drawer-w", `${w}px`);
+}
+window.addEventListener("resize", () => { if (S.settings) applyDrawerWidth(); });
 function bindDrawerResize() {
   applyDrawerWidth();
   const grip = $("#drawer-grip"); let start = null;
@@ -738,7 +747,8 @@ async function act(action, id, el) {
     default: return null;
   }
 }
-async function copy(text) { try { await navigator.clipboard.writeText(text); } catch { await call("copy_text", text); } }
+// Pelo Python: assim o Vortex sabe que foi ele quem copiou e não oferece o próprio link de volta.
+async function copy(text) { const ok = await call("copy_text", text); if (!ok) { try { await navigator.clipboard.writeText(text); } catch { /* sem acesso */ } } }
 
 function confirmRemove(ids) {
   const items = ids.map((i) => S.byId.get(i)).filter(Boolean); if (!items.length) return;
@@ -755,43 +765,99 @@ function confirmRemove(ids) {
 }
 
 /* ------------------------------------------------------------ modais */
-function modal(html, { cls = "", onClose = null, dismissable = true } = {}) {
-  const layer = $("#layer"); const ov = document.createElement("div"); ov.className = "overlay";
-  ov.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+function modal(html, { cls = "", onClose = null, dismissable = true, floating = "" } = {}) {
+  const layer = $("#layer"); const ov = document.createElement("div"); ov.className = floating ? "overlay floating" : "overlay";
+  ov.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="${floating ? "false" : "true"}">${html}</div>`;
   layer.append(ov);
   const prevFocus = document.activeElement;
-  const m = { el: ov.firstElementChild, ov, closed: false, close() { if (m.closed) return; m.closed = true; ov.remove(); onClose && onClose(); prevFocus && prevFocus.focus && prevFocus.focus(); S.modal = $("#layer .overlay:last-child")?._m || null; } };
+  const cleanups = [];
+  const m = { el: ov.firstElementChild, ov, closed: false, close() { if (m.closed) return; m.closed = true; cleanups.forEach((f) => f()); ov.remove(); onClose && onClose(); prevFocus && prevFocus.focus && prevFocus.focus(); S.modal = $("#layer .overlay:last-child")?._m || null; } };
   ov._m = m; m.dismissable = dismissable; S.modal = m;
-  if (dismissable) ov.addEventListener("mousedown", (e) => { if (e.target === ov) m.close(); });
+  if (dismissable && !floating) ov.addEventListener("mousedown", (e) => { if (e.target === ov) m.close(); });
+  if (floating) cleanups.push(makeFloating(m.el, floating));
   setTimeout(() => (m.el.querySelector("[autofocus]") || m.el.querySelector("input,button"))?.focus(), 30);
   return m;
 }
 
+/* Janela flutuante dentro do Vortex: arrasta pelo título, redimensiona pelo canto, lembra tamanho e posição.
+   O tamanho é o mesmo em todas as abas (nada pula ao trocar de aba). */
+function makeFloating(el, key) {
+  const gk = `${key}_geom`;
+  el.classList.add("floating");
+  el.insertAdjacentHTML("beforeend", '<div class="resize-grip" title="Arraste para redimensionar" aria-hidden="true"></div>');
+  const MIN_W = 560, MIN_H = 420;
+  const fit = (g) => {
+    const W = innerWidth, H = innerHeight;
+    const w = Math.round(Math.min(Math.max(MIN_W, g.w), W - 16)), h = Math.round(Math.min(Math.max(MIN_H, g.h), H - 16));
+    return { w, h, x: Math.round(Math.min(Math.max(8, g.x), W - w - 8)), y: Math.round(Math.min(Math.max(8, g.y), H - h - 8)) };
+  };
+  const centered = () => { const w = Math.min(880, innerWidth - 48), h = Math.min(640, innerHeight - 48); return { w, h, x: (innerWidth - w) / 2, y: (innerHeight - h) / 2 }; };
+  const saved = (S.settings || {})[gk];
+  let g = fit(saved && saved.w ? saved : centered());
+  const apply = () => Object.assign(el.style, { left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` });
+  const save = () => { S.settings[gk] = g; call("settings_save", { [gk]: g }); };
+  apply();
+  const drag = (handle, move) => handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || (handle !== e.target && e.target.closest("button,input,select,a,[role=tab]"))) return;
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, g: { ...g } };
+    handle.setPointerCapture(e.pointerId); document.body.classList.add("moving");
+    const mv = (ev) => { g = fit(move(start, ev.clientX - start.x, ev.clientY - start.y)); apply(); };
+    const up = () => { handle.removeEventListener("pointermove", mv); handle.removeEventListener("pointerup", up); document.body.classList.remove("moving"); save(); };
+    handle.addEventListener("pointermove", mv); handle.addEventListener("pointerup", up);
+  });
+  const head = el.querySelector(".modal-head");
+  drag(head, (st, dx, dy) => ({ ...st.g, x: st.g.x + dx, y: st.g.y + dy }));
+  drag(el.querySelector(".resize-grip"), (st, dx, dy) => ({ ...st.g, w: st.g.w + dx, h: st.g.h + dy }));
+  head.addEventListener("dblclick", (e) => { if (e.target.closest("button")) return; g = fit(centered()); apply(); save(); });
+  const onResize = () => { g = fit(g); apply(); };
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
 /* ------------------------------------------------------------ toasts */
-function toast({ kind = "ok", title, text = "", actions = [], timeout = 5500 }) {
+/* Duração: avisos simples ficam pouco (1,5 s); os que têm botão, o suficiente para clicar (4 s).
+   Com o mouse em cima, o aviso espera. Tudo ajustável em Configurações › Notificações. */
+function toastMs(action) {
+  const st = S.settings || {};
+  return Math.round(1000 * (action ? Math.max(2, Math.min(15, +st.notify_action_seconds || 4)) : Math.max(0.8, Math.min(10, +st.notify_seconds || 1.5))));
+}
+function placeToasts() { const box = $("#toasts"); if (box) box.dataset.pos = (S.settings || {}).notify_position || "br"; }
+function toast({ kind = "ok", title, text = "", actions = [], timeout }) {
+  if (timeout === undefined) timeout = toastMs(actions.length > 0 || kind === "err");
   const box = $("#toasts"); const t = document.createElement("div"); t.className = `toast ${kind}`;
   const ic = kind === "err" ? I.warn : kind === "brand" ? I.star : I.check;
   t.innerHTML = `<span class="ic">${ic}</span><div class="body"><b>${esc(title)}</b>${text ? `<span title="${esc(text)}">${esc(text)}</span>` : ""}
     ${actions.length ? `<div class="acts">${actions.map((a, i) => `<button class="btn sm ${i === 0 ? "primary" : ""}" data-i="${i}">${esc(a.label)}</button>`).join("")}</div>` : ""}</div>
     <button class="btn sm icon ghost" data-close aria-label="Fechar aviso">${I.close}</button>`;
-  const close = () => t.remove();
+  let timer = 0, left = timeout, since = 0;
+  const close = () => { clearTimeout(timer); t.remove(); };
+  const arm = (ms) => { clearTimeout(timer); since = Date.now(); left = ms; timer = setTimeout(close, ms); };
+  t.style.setProperty("--life", `${timeout}ms`);
   t.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.i != null) actions[+b.dataset.i].fn();
     close();
   });
-  box.append(t); while (box.children.length > 4) box.firstElementChild.remove();
-  if (timeout) setTimeout(close, timeout);
+  if (timeout) {
+    t.insertAdjacentHTML("beforeend", '<span class="life" aria-hidden="true"></span>');
+    t.addEventListener("mouseenter", () => { if ((S.settings || {}).notify_hover_pause === false) return; clearTimeout(timer); left = Math.max(600, left - (Date.now() - since)); t.classList.add("paused"); });
+    t.addEventListener("mouseleave", () => { if (!t.classList.contains("paused")) return; t.classList.remove("paused"); arm(Math.max(1000, left)); });
+  }
+  placeToasts();
+  box.append(t); while (box.children.length > 3) box.firstElementChild.remove();
+  if (timeout) arm(timeout);
 }
 
 /* ------------------------------------------------------------ eventos do Python */
 function onEvent(ev) {
   const d = ev.data || {};
   switch (ev.kind) {
-    case "completed": toast({ title: "Download concluído", text: d.name, actions: [{ label: "Abrir", fn: () => call("open_file", d.id) }, { label: "Pasta", fn: () => call("open_folder", d.id) }] }); break;
-    case "error": toast({ kind: "err", title: "Não foi possível baixar", text: `${d.name} — ${d.error}`, timeout: 8000, actions: [{ label: "Ver detalhes", fn: () => act("select", d.id) }] }); break;
-    case "clipboard": toast({ kind: "brand", title: d.video ? "Vídeo copiado" : "Link copiado", text: d.site, timeout: 9000, actions: [{ label: "Baixar", fn: () => openAdd(d.url) }] }); break;
-    case "browser_added": toast({ kind: "brand", title: "Recebido do navegador", text: d.name }); break;
+    case "completed": if (S.settings.notify_finish !== false) toast({ title: "Download concluído", text: d.name, actions: [{ label: "Abrir", fn: () => call("open_file", d.id) }, { label: "Pasta", fn: () => call("open_folder", d.id) }] }); break;
+    case "error": if (S.settings.notify_error !== false) toast({ kind: "err", title: "Não foi possível baixar", text: `${d.name} — ${d.error}`, actions: [{ label: "Ver detalhes", fn: () => act("select", d.id) }] }); break;
+    case "clipboard": toast({ kind: "brand", title: d.video ? "Vídeo copiado" : "Link copiado", text: d.site, actions: [{ label: "Baixar", fn: () => openAdd(d.url) }] }); break;
+    case "image_saved": if (S.settings.notify_received !== false) toast({ kind: "brand", title: d.already ? "Imagem já baixada" : "Imagem baixada", text: [d.name, d.site].filter(Boolean).join(" · ") }); break;
+    case "browser_added": if (S.settings.notify_received !== false) toast({ kind: "brand", title: "Recebido do navegador", text: d.name }); break;
     case "refreshed": toast({ title: "Link renovado", text: `${d.name} continua de onde parou.` }); break;
     case "pair": openPair(d); break;
     case "paired": S.paired = true; toast({ title: `${d.browser || "Navegador"} conectado`, text: "Os downloads e o botão sobre os vídeos já funcionam." }); break;
@@ -1090,7 +1156,8 @@ async function openSettings(tab = "geral") {
       <div class="field"><label>Conexões por download</label>${sel("connections", [1, 2, 4, 8, 12, 16, 24, 32].map((n) => [n, n]), s.connections)}</div></div>
       <div class="row2"><div class="field"><label>Limite de velocidade</label>${sel("speed_limit_enabled", [["false", "Desligado"], ["true", "Ligado"]], String(!!s.speed_limit_enabled))}</div>
       <div class="field"><label>Velocidade máxima (KB/s)</label><input class="input mono" type="number" min="16" data-k="speed_limit_kbps" value="${s.speed_limit_kbps}"></div></div>
-      <div>${sw("clipboard_monitor", "Oferecer download ao copiar um link", "Ao copiar um link de vídeo ou arquivo, aparece um aviso com o botão Baixar.")}
+      <div>${sw("clipboard_monitor", "Oferecer download ao copiar um link", "Ao copiar um link de vídeo ou arquivo, aparece um aviso com o botão Baixar (uma vez por link).")}
+      ${sw("copy_image_download", "Baixar imagens pelo “Copiar endereço da imagem”", "No navegador com a extensão: botão direito numa imagem › Copiar endereço — o Vortex baixa na hora. “Salvar imagem como” continua no navegador.")}
       ${sw("show_mini_window", "Mini-janela de progresso", "Surge no canto da tela ao iniciar um download e some sozinha.")}
       ${sw("game_mode", "Modo jogo", "Em tela cheia (jogos, filmes), novos downloads esperam você sair.")}
       ${sw("minimize_to_tray", "Continuar na bandeja ao fechar", "O Vortex segue baixando com a janela fechada.")}
@@ -1106,13 +1173,19 @@ async function openSettings(tab = "geral") {
       <div class="field"><label>“Salvar como GIF” (menu do botão direito no navegador)</label>${sel("gif_quality", [["maxima", "Máxima — até 1080 px, 24 quadros/s, até 60 s"], ["equilibrada", "Equilibrada — até 720 px, 15 quadros/s, até 30 s"], ["leve", "Leve — até 480 px, 12 quadros/s, até 20 s"]], s.gif_quality)}</div>
       <div class="dim" style="font-size:12px">FFmpeg: ${info.ffmpeg ? "incluído" : "não encontrado"} · Deno: ${info.deno ? "incluído" : "não encontrado"} · yt-dlp ${esc(info.ytdlp || "?")}</div>`,
     avisos: `<div class="dim" style="font-size:12px">Cartão no canto da tela quando a janela do Vortex não está em uso. Com a janela aberta, o aviso aparece dentro dela.</div>
-      <div>${sw("notify_start", "Ao iniciar um download")}${sw("notify_finish", "Ao concluir")}${sw("notify_error", "Quando der erro")}</div>
-      <div class="field"><label>Tempo na tela: <span class="mono" id="ns-val">${num(+s.notify_seconds || 1.5)} s</span></label><input type="range" min="0.8" max="6" step="0.1" data-k="notify_seconds" value="${+s.notify_seconds || 1.5}" id="ns-range"></div>
+      <div class="section-title">QUANDO AVISAR</div>
+      <div>${sw("notify_start", "Ao iniciar um download")}${sw("notify_finish", "Ao concluir")}${sw("notify_error", "Quando der erro")}${sw("notify_received", "Imagem baixada e downloads recebidos do navegador")}</div>
+      <div class="section-title">TEMPO E POSIÇÃO</div>
+      <div class="row2"><div class="field"><label>Avisos simples: <span class="mono" data-out="notify_seconds">${num(+s.notify_seconds || 1.5)} s</span></label><input type="range" min="0.8" max="6" step="0.1" data-k="notify_seconds" value="${+s.notify_seconds || 1.5}"></div>
+      <div class="field"><label>Avisos com botão (Baixar, Abrir): <span class="mono" data-out="notify_action_seconds">${num(+s.notify_action_seconds || 4)} s</span></label><input type="range" min="2" max="12" step="0.5" data-k="notify_action_seconds" value="${+s.notify_action_seconds || 4}"></div></div>
+      <div class="row2"><div class="field"><label>Posição na tela</label>${sel("notify_position", [["br", "Canto inferior direito"], ["tr", "Canto superior direito"], ["bl", "Canto inferior esquerdo"], ["tl", "Canto superior esquerdo"]], s.notify_position || "br")}</div>
+      <div style="align-self:end">${sw("notify_hover_pause", "Esperar com o mouse em cima", "O aviso não some enquanto você estiver sobre ele.")}</div></div>
+      <div class="d-actions"><button class="btn sm" data-x="test-sound" data-kind="started">Testar aviso simples</button><button class="btn sm" data-x="test-sound" data-kind="offer">Testar aviso com botão</button><span class="dim" style="font-size:12px;align-self:center">Os testes usam as opções já salvas.</span></div>
       <div class="section-title">SONS</div>
       <div>${sw("sound_finish", "Som ao concluir")}${sw("sound_error", "Som de erro")}</div>
       <div class="field"><label>Som de concluído (WAV ou MP3)</label><div class="with-btn"><input class="input" data-k="sound_finish_file" value="${esc(s.sound_finish_file)}" placeholder="Padrão do Vortex"><button class="btn" data-x="pick-sound" data-for="sound_finish_file">Escolher</button><button class="btn" data-x="test-sound" data-kind="completed">Testar</button></div></div>
       <div class="field"><label>Som de erro (WAV ou MP3)</label><div class="with-btn"><input class="input" data-k="sound_error_file" value="${esc(s.sound_error_file)}" placeholder="Padrão do Vortex"><button class="btn" data-x="pick-sound" data-for="sound_error_file">Escolher</button><button class="btn" data-x="test-sound" data-kind="error">Testar</button></div></div>
-      <div class="dim" style="font-size:12px">Deixe em branco para usar os sons padrão. “Testar” usa as opções já salvas.</div>`,
+      <div class="dim" style="font-size:12px">Deixe em branco para usar os sons padrão.</div>`,
     organizacao: `<div>${sw("organize_by_category", "Organizar em pastas por categoria", "Vídeos, Documentos, Compactados…")}${sw("subfolder_by_extension", "Subpasta por extensão", "Ex.: Documentos\\PDF, Vídeos\\MP4")}</div>
       <div class="section-title">PERFIS POR SITE</div><div class="dim" style="font-size:12px">Regras aplicadas automaticamente pelo site de origem. A primeira que combinar vale.</div>
       <div class="grid-table" id="profiles">${(s.site_profiles || []).map((p, i) => profileRow(p, i, catOpts)).join("")}</div>
@@ -1159,9 +1232,9 @@ async function openSettings(tab = "geral") {
   }
   const m = modal(`<div class="modal-head"><h2>Configurações</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
     <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join("")}</div>
-    <div class="modal-body" style="min-height:420px">${TABS.map(([k]) => `<div data-pane="${k}" ${k === tab ? "" : "hidden"} style="display:flex;flex-direction:column;gap:14px">${panes[k]}</div>`).join("")}</div>
-    <div class="modal-foot"><span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" data-x="save">Salvar</button></div>`, { cls: "wide" });
-  m.el.addEventListener("input", (e) => { if (e.target.id === "ns-range") $("#ns-val", m.el).textContent = `${num(+e.target.value)} s`; });
+    <div class="modal-body">${TABS.map(([k]) => `<div class="pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${panes[k]}</div>`).join("")}</div>
+    <div class="modal-foot"><span class="dim" style="font-size:12px">Arraste pelo título · redimensione pelo canto</span><span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" data-x="save">Salvar</button></div>`, { cls: "wide settings", floating: "settings" });
+  m.el.addEventListener("input", (e) => { const k = e.target.dataset.k; const out = k && $(`[data-out="${k}"]`, m.el); if (out) out.textContent = `${num(+e.target.value)} s`; });
   m.el.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-tab]"); if (t) { $$("[data-tab]", m.el).forEach((b) => b.setAttribute("aria-selected", b === t)); $$("[data-pane]", m.el).forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.tab)); return; }
     const d = e.target.closest("[data-day]"); if (d) { d.setAttribute("aria-pressed", d.getAttribute("aria-pressed") !== "true"); return; }
@@ -1192,6 +1265,7 @@ async function openSettings(tab = "geral") {
         const k = el.dataset.k; let val = el.type === "checkbox" ? el.checked : el.value;
         if (["max_simultaneous", "connections", "speed_limit_kbps", "server_port"].includes(k)) val = parseInt(val, 10) || 0;
         if (k === "notify_seconds") val = parseFloat(val) || 1.5;
+        if (k === "notify_action_seconds") val = parseFloat(val) || 4;
         if (k === "speed_limit_enabled") val = val === "true";
         if (k.startsWith("last.")) last[k.slice(5)] = val; else v[k] = val;
       });
@@ -1206,7 +1280,7 @@ async function openSettings(tab = "geral") {
       v.categories = newCats;
       const ok = await call("settings_save", v); if (!ok) return;
       S.settings = (await call("settings_get")) || S.settings; S.info = (await call("info")) || S.info;
-      applyLook(); S.navKey = ""; renderNav();
+      applyLook(); placeToasts(); S.navKey = ""; renderNav();
       m.close(); toast({ title: "Configurações salvas" });
     }
   });
@@ -1224,6 +1298,7 @@ async function openBrowsers(focus = "") {
     <div class="modal-foot"><button class="btn ghost" data-x="close">Agora não</button><span class="grow"></span><button class="btn primary" data-x="go">Instalar nos marcados</button></div>`, { cls: "wide", onClose: () => { S.browsersModal = null; call("browsers_done"); } });
   S.browsersModal = m;
   let data = null; const result = {};
+  const picked = new Map();   // escolhas do usuário: nunca são refeitas ao redesenhar a lista
   const badge = (b) => b.paired ? ["Conectado", "ok"] : !b.found ? ["Não encontrado", "warn"] : b.family === "chromium" ? ["Guiado", ""]
     : b.auto ? ["Automático", "auto"] : ["Só manual", "warn"];
   const draw = () => {
@@ -1234,7 +1309,9 @@ async function openBrowsers(focus = "") {
           : b.running && b.auto ? `Feche o ${esc(b.name)} antes de instalar.` : b.family === "tor" ? "Downloads vindos dele saem pela rede Tor (abre .onion e não mostra seu IP)." : "";
       const btn = !b.found && b.key === "tor" ? `<button class="btn sm" data-pick="tor">Localizar pasta…</button>`
         : b.found && (b.family === "chromium" || b.auto) ? `<button class="btn sm ${b.paired ? "" : "primary"}" data-one="${b.key}">${b.paired ? "Reinstalar" : "Instalar"}</button>` : "";
-      return `<label class="brow ${focus === b.key ? "focus" : ""}"><input type="checkbox" data-k="${b.key}" ${b.found && (b.family === "chromium" || b.auto) && !b.paired && (!focus || focus === b.key) ? "checked" : ""} ${b.found && (b.family === "chromium" || b.auto) ? "" : "disabled"}>
+      const can = b.found && (b.family === "chromium" || b.auto);
+      if (!picked.has(b.key)) picked.set(b.key, can && !b.paired && (!focus || focus === b.key));
+      return `<label class="brow ${focus === b.key ? "focus" : ""}"><input type="checkbox" data-k="${b.key}" ${can && picked.get(b.key) ? "checked" : ""} ${can ? "" : "disabled"}>
         <span class="blogo b-${b.key}">${B_LETTER[b.key] || "?"}</span><span class="bt"><b>${esc(b.name)}</b><span class="bnote ${r && !r.ok ? "err" : ""}">${note}</span></span>
         <span class="bbadge ${cls}">${label}</span>${btn}</label>`;
     }).join("");
@@ -1249,8 +1326,10 @@ async function openBrowsers(focus = "") {
         <div class="with-btn"><div class="code">${esc(M.firefox)}</div><button class="btn sm" data-copy="${esc(M.firefox)}">Copiar</button><button class="btn sm" data-open="${esc(M.firefox)}">Abrir pasta</button></div></div>`;
   };
   const load = async () => { data = await call("browsers_list"); if (data) draw(); };
+  m.el.addEventListener("change", (e) => { const k = e.target.dataset && e.target.dataset.k; if (k && e.target.closest("#blist")) picked.set(k, e.target.checked); });
   const install = async (key) => {
     const r = await call("browsers_install", key, true); result[key] = r || { ok: false };
+    if (r && r.ok) picked.set(key, false);   // instalado: sai da seleção (e assim fica)
     await load();
   };
   m.el.addEventListener("click", async (e) => {

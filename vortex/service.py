@@ -1,6 +1,7 @@
 """Serviço do Vortex: liga o gerenciador à interface, à extensão e ao Windows."""
 import itertools
 import json
+import re
 import secrets
 import threading
 import time
@@ -9,7 +10,7 @@ from collections import deque
 from pathlib import Path
 
 from . import VERSION, engine_update, winapi
-from . import thumbs, tor
+from . import naming, thumbs, tor
 from .log import get_logger
 from .updater import Updater
 from .config import PRIVATE
@@ -67,7 +68,13 @@ class VortexService:
         self.on_show_mini = None
         self.on_quit = None
         self.on_toast = None              # notificação própria do Vortex (cartão de 1,5 s + som)
+        self.on_notice = None             # avisos sem download por trás: link copiado, imagem baixada…
         self._last_clip = ""
+        self._hints: dict[str, tuple[float, dict]] = {}   # imagens clicadas com o botão direito no navegador
+        self._offered: dict[str, float] = {}               # links já oferecidos (não repetir o aviso)
+        self._clip_ignore: dict[str, float] = {}           # copiados pelo próprio Vortex
+        self.extensions_seen: dict[str, dict] = {}         # navegador -> versão e permissões da extensão
+        self._quiet: set[str] = set()                      # downloads que não avisam ao começar (imagens copiadas)
         self.media_base = ""              # http://127.0.0.1:<porta> — vídeos, áudios e miniaturas para a interface
         self.media_key = secrets.token_urlsafe(18)
         self.updated_from = ""            # preenchido quando o Vortex acabou de ser atualizado
@@ -88,9 +95,10 @@ class VortexService:
         if kind in ("started", "completed", "error", "added"):
             self.push(kind, {"id": payload.id, "name": payload.display_name, "error": payload.error,
                              "code": payload.error_code})
-            if kind == "started" and self.settings.get("show_mini_window") and not self.ui_focused:
+            quiet = kind == "started" and payload.id in self._quiet
+            if kind == "started" and self.settings.get("show_mini_window") and not self.ui_focused and not quiet:
                 self._call(self.on_show_mini)
-            if kind in ("started", "completed", "error"):
+            if kind in ("started", "completed", "error") and not quiet:
                 self._call(self.on_toast, kind, self.item_view(payload))
         elif kind == "queue_done":
             self.push("queue_done", {"action": payload})
@@ -258,7 +266,7 @@ class VortexService:
                 "Nenhum vídeo foi encontrado nesta página."}
 
     def _file_result(self, url: str, size: int = 0, page_title: str = "", page: str = "") -> dict:
-        name = sanitize_filename(name_from_url(url), fallback="download")
+        name = sanitize_filename(naming.for_direct_file(name_from_url(url), page_title), fallback="download")
         dup = self.manager.find_duplicate(url)
         res = {"ok": True, "kind": "file", "url": url, "title": name, "size": size, "pageTitle": page_title,
                "page": page, "category": category_for(name, self.settings.get("categories")),
@@ -311,6 +319,7 @@ class VortexService:
 
     # ------------------------------------------------------------ ponte do navegador
     def bridge_add(self, data: dict) -> dict:
+        self._mark_seen(str(data.get("url") or ""))
         res = self.add(data, from_browser=True)
         if not data.get("silent"):
             self.push("browser_added", {"name": data.get("filename") or data.get("meta", {}).get("title")
@@ -328,10 +337,47 @@ class VortexService:
         res["categories"] = self.info()["categories"]
         return res
 
-    def bridge_prefs(self) -> dict:
+    def bridge_prefs(self, data: dict | None = None) -> dict:
         self.settings.set("extension_paired", True, save=False)
+        if data and data.get("hello"):
+            browser = str(data.get("browser") or "navegador")[:40]
+            self.extensions_seen[browser] = {"version": str(data.get("version") or "")[:20], "at": time.time(),
+                                             "incognito": data.get("incognito")}
+            log.info("extensão ativa: %s %s (janelas privadas: %s)", browser, data.get("version"), data.get("incognito"))
         return {"ok": True, "ask": bool(self.settings.get("ask_video_options")),
                 "alwaysBest": bool(self.settings.get("always_best")), "categories": self.info()["categories"]}
+
+    def bridge_hint(self, data: dict) -> dict:
+        """A extensão avisa: o usuário abriu o menu do botão direito numa imagem (talvez vá copiar o endereço)."""
+        urls = [str(u or "").strip() for u in (data.get("urls") or [data.get("url")])][:4]
+        now = time.time()
+        with self._lock:
+            for u, (t, _) in list(self._hints.items()):
+                if now - t > 90:
+                    self._hints.pop(u, None)
+            for url in urls:
+                if url.lower().startswith(("http://", "https://")) and len(url) < 4096:
+                    self._hints[url] = (now, {**data, "url": url})
+        return {"ok": True}
+
+    def ignore_clipboard(self, text: str):
+        """Links que o próprio Vortex coloca na área de transferência não viram aviso."""
+        self._clip_ignore[str(text or "").strip()] = time.time()
+
+    def _mark_seen(self, url: str):
+        if url:
+            self._offered[url] = time.time()
+
+    def _take_hint(self, text: str) -> dict | None:
+        now = time.time()
+        with self._lock:
+            hit = self._hints.get(text)
+            if hit and now - hit[0] <= 60:
+                for u, (_, d) in list(self._hints.items()):    # as outras versões da mesma imagem também saem
+                    if d.get("urls") == hit[1].get("urls"):
+                        self._hints.pop(u, None)
+                return hit[1]
+        return None
 
     def request_pair(self, origin: str, browser: str, answer):
         now = time.time()
@@ -372,27 +418,67 @@ class VortexService:
         def loop():
             seq = winapi.clipboard_sequence()
             while True:
-                time.sleep(0.8)
-                if not self.settings.get("clipboard_monitor"):
-                    continue
+                time.sleep(0.6)
                 cur = winapi.clipboard_sequence()
                 if cur == seq:
                     continue
                 seq = cur
-                text = winapi.clipboard_text().strip()
-                if not text or "\n" in text or len(text) > 2048 or text == self._last_clip:
-                    continue
-                if not text.lower().startswith(("http://", "https://")):
-                    continue
-                self._last_clip = text
-                if any(i.url == text for i in self.manager.items):
-                    continue
-                ext = file_ext(name_from_url(text))
-                known = {e for exts in self.settings.get("categories").values() for e in exts}
-                if is_supported(text) or (ext in known and ext not in ("html", "htm")):
-                    self.push("clipboard", {"url": text, "site": host_of(text),
-                                            "video": is_supported(text)})
-                    if not self.ui_focused:
-                        self._call(self.on_show_mini)
+                try:
+                    self.clipboard_changed(winapi.clipboard_text())
+                except Exception:  # noqa: BLE001
+                    log.exception("área de transferência")
 
         threading.Thread(target=loop, name="clipboard", daemon=True).start()
+
+    def clipboard_changed(self, text: str):
+        """Um texto novo foi copiado. Imagem copiada pelo botão direito no navegador: baixa sozinha.
+        Link de vídeo ou arquivo: oferece o download uma única vez."""
+        text = (text or "").strip()
+        if not text or "\n" in text or len(text) > 4096 or not text.lower().startswith(("http://", "https://")):
+            return
+        now = time.time()
+        for store, ttl in ((self._offered, 1800), (self._clip_ignore, 120)):
+            for u, t in list(store.items()):
+                if now - t > ttl:
+                    store.pop(u, None)
+        hint = self._take_hint(text)
+        if hint is not None:
+            if self.settings.get("copy_image_download", True):
+                self._download_copied_image(text, hint)
+            return
+        if not self.settings.get("clipboard_monitor") or text == self._last_clip:
+            return
+        self._last_clip = text
+        if text in self._offered or text in self._clip_ignore or any(i.url == text for i in self.manager.items):
+            return
+        ext = file_ext(name_from_url(text))
+        known = {e for exts in self.settings.get("categories").values() for e in exts}
+        video = is_supported(text)
+        if video or (ext in known and ext not in ("html", "htm")):
+            self._offered[text] = now
+            data = {"url": text, "site": host_of(text), "video": video}
+            self.push("clipboard", data)
+            if not self.ui_focused:
+                self._call(self.on_notice, "offer", data)
+
+    def _download_copied_image(self, url: str, hint: dict):
+        if "pbs.twimg.com/media/" in url:       # X: o endereço copiado costuma ser a versão reduzida
+            url = re.sub(r"([?&]name=)[^&#]+", r"\1orig", url) if "name=" in url else url + ("&" if "?" in url else "?") + "name=orig"
+        site = host_of(str(hint.get("page") or "") or url)
+        dup = next((i for i in self.manager.items if i.url == url), None)
+        if dup:
+            data = {"id": dup.id, "name": dup.display_name, "site": site, "already": True}
+        else:
+            cats = self.settings.get("categories") or {}
+            res = self.add({"url": url, "mode": "http", "page": hint.get("page") or "", "referer": hint.get("referer") or "",
+                            "cookies": hint.get("cookies") or "", "userAgent": hint.get("userAgent") or "",
+                            "network": hint.get("network") or "", "category": "Imagens" if "Imagens" in cats else "",
+                            "meta": {"page_title": str(hint.get("title") or "")[:300], "page_url": hint.get("page") or ""}})
+            item = self.manager.get(res.get("id", ""))
+            if item:
+                self._quiet.add(item.id)
+            data = {"id": res.get("id", ""), "name": item.display_name if item else name_from_url(url), "site": site}
+        self._mark_seen(url)
+        self.push("image_saved", data)
+        if not self.ui_focused:
+            self._call(self.on_notice, "image", data)

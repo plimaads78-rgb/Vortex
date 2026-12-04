@@ -181,6 +181,46 @@ jobs:
           Start-Sleep -Seconds 4
           Get-Process Vortex -ErrorAction SilentlyContinue | Stop-Process -Force
 
+      - name: "Teste 5: extensão num Tor Browser de verdade (conexão com o Vortex e janelas privadas)"
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $url = $null
+          foreach ($src in 'https://aus1.torproject.org/torbrowser/update_3/release/download-windows-x86_64.json',
+                           'https://aus1.torproject.org/torbrowser/update_3/release/downloads.json') {
+            try {
+              $j = Invoke-RestMethod $src -TimeoutSec 60
+              $url = if ($j.binary) { $j.binary } elseif ($j.downloads.win64.ALL.binary) { $j.downloads.win64.ALL.binary } else { $null }
+              if ($url) { break }
+            } catch { Write-Host "falhou: $src — $($_.Exception.Message)" }
+          }
+          if (-not $url) { Write-Host "::warning::Não foi possível localizar o Tor Browser; teste pulado."; exit 0 }
+          Write-Host "Tor Browser: $url"
+          $ok = $false
+          for ($i = 1; $i -le 3 -and -not $ok; $i++) {
+            try { Invoke-WebRequest $url -OutFile tor-setup.exe -TimeoutSec 600; $ok = $true } catch { Write-Host "download falhou ($i/3)"; Start-Sleep -Seconds (10 * $i) }
+          }
+          if (-not $ok) { Write-Host "::warning::Download do Tor Browser falhou; teste pulado."; exit 0 }
+          $dest = "$env:RUNNER_TEMP\TorBrowser"
+          $p = Start-Process .\tor-setup.exe -ArgumentList '/S', "/D=$dest" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host "instalador não terminou: extraindo com 7-Zip" }
+          if (-not (Get-ChildItem $dest -Recurse -Filter firefox.exe -ErrorAction SilentlyContinue)) { & 7z x tor-setup.exe "-o$dest" -y | Out-Null }
+          $fx = Get-ChildItem $dest -Recurse -Filter firefox.exe -ErrorAction SilentlyContinue | Where-Object { $_.Directory.Name -eq 'Browser' } | Select-Object -First 1
+          if (-not $fx) { Get-ChildItem $dest -Depth 2 -ErrorAction SilentlyContinue | Select-Object FullName | Out-Host; throw "Tor Browser não instalou" }
+          $root = $fx.Directory.Parent.FullName
+          Write-Host "Tor Browser em $root"
+          Remove-Item "$env:TEMP\vortex-geckotest.json" -ErrorAction SilentlyContinue
+          Start-Process "$env:ProgramFiles\Vortex\Vortex.exe" -ArgumentList '--geckotest', "`"$root`"" -Wait
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          Copy-Item "$env:TEMP\vortex-geckotest.json" test-results\ -ErrorAction SilentlyContinue
+          $r = Get-Content "$env:TEMP\vortex-geckotest.json" -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 6 | Write-Host
+          Get-Process firefox, tor -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $r.install.ok) { throw "A instalação automática no Tor Browser falhou" }
+          if (-not $r.connected) { throw "A extensão no Tor Browser não conseguiu falar com o Vortex" }
+          if (-not $r.private_windows) { throw "A extensão no Tor Browser ficou sem permissão nas janelas privadas" }
+
       - name: "Teste 4: limpeza completa"
         shell: cmd
         env:

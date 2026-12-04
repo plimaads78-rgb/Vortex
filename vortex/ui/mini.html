@@ -52,14 +52,7 @@ async function loop() {
   busy = true;
   try {
     const st = await api.mini_state(lastEvent);
-    for (const ev of st.events) {
-      lastEvent = Math.max(lastEvent, ev.id);
-      if (ev.kind === "clipboard") offer = { ...ev.data, at: Date.now() };
-      if (ev.kind === "browser_added") note = { title: "Recebido do navegador", text: ev.data.name, at: Date.now() };
-      if (ev.kind === "completed") note = { title: "Download concluído", text: ev.data.name, at: Date.now() };
-    }
-    if (offer && Date.now() - offer.at > 12000) offer = null;
-    if (note && Date.now() - note.at > 5000) note = null;
+    for (const ev of st.events) lastEvent = Math.max(lastEvent, ev.id);   // avisos ficam no cartão de notificação
     visible = !!st.visible;
     if (visible) {
       render(st.items);

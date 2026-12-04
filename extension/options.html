@@ -21,19 +21,20 @@
     </section>
 
     <section>
-      <label class="switch-row"><span><b>Botão “Baixar” sobre os vídeos</b><span class="hint">Aparece quando um vídeo toca ou ao passar o mouse sobre ele.</span></span><input type="checkbox" id="overlay"></label>
-      <label>Posição do botão</label>
-      <div class="modes" role="radiogroup" aria-label="Posição do botão">
-        <label class="mode"><input type="radio" name="mode" value="float"><span><b>Flutuante</b><span class="hint">Aparece sobre o vídeo e pode ser arrastado; o Vortex lembra o lugar em cada site. Botão direito volta ao player.</span></span></label>
-        <label class="mode"><input type="radio" name="mode" value="player"><span><b>Preso ao player</b><span class="hint">Sempre no canto superior direito do vídeo.</span></span></label>
-        <label class="mode"><input type="radio" name="mode" value="corner"><span><b>Canto da página</b><span class="hint">Fixo no canto inferior direito enquanto houver vídeo.</span></span></label>
+      <label class="switch-row"><span><b>Botão “Baixar” sobre os vídeos</b><span class="hint">Fica no canto superior esquerdo do vídeo, com × para ocultar e ⋮ para mais opções.</span></span><input type="checkbox" id="overlay"></label>
+      <label>Quando o botão aparece</label>
+      <div class="modes" role="radiogroup" aria-label="Quando o botão aparece">
+        <label class="mode"><input type="radio" name="mode" value="hotcorner"><span><b>Perto do canto superior esquerdo</b><span class="hint">Fica oculto e surge quando o mouse chega perto do canto do vídeo. Recomendado.</span></span></label>
+        <label class="mode"><input type="radio" name="mode" value="hover"><span><b>Ao passar o mouse sobre o vídeo</b><span class="hint">Surge com o mouse em qualquer parte do vídeo e some ao sair.</span></span></label>
+        <label class="mode"><input type="radio" name="mode" value="always"><span><b>Sempre visível</b><span class="hint">Fica sobre o vídeo enquanto ele estiver na tela.</span></span></label>
       </div>
-      <label for="hidden-sites">Não mostrar o botão nestes sites (separados por vírgula)</label>
+      <label for="hidden-sites">Sites onde o botão fica oculto (separados por vírgula)</label>
       <input id="hidden-sites" type="text" placeholder="ex.: netflix.com, primevideo.com">
     </section>
 
     <section>
       <label class="switch-row"><span><b>Enviar downloads do navegador para o Vortex</b><span class="hint">Com o Vortex fechado, o navegador baixa normalmente.</span></span><input type="checkbox" id="intercept"></label>
+      <label class="switch-row"><span><b>Enviar também imagens baixadas pelo navegador</b><span class="hint">Desligado: “Salvar imagem como” e imagens continuam no navegador. Para baixar uma imagem pelo Vortex, use “Copiar endereço da imagem”.</span></span><input type="checkbox" id="capture-images"></label>
       <div class="two">
         <div><label for="min-size">Ignorar arquivos menores que (KB)</label><input id="min-size" type="number" min="0"></div>
         <div><label for="image-min">Captura de imagens a partir de (KB)</label><input id="image-min" type="number" min="0"></div>

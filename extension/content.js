@@ -1,4 +1,4 @@
-// Vortex — botão "Baixar" sobre os vídeos e leitura dos links de arquivos da página.
+// Vortex — botão "Baixar" sobre os vídeos, leitura dos links de arquivos e "Copiar endereço da imagem".
 (() => {
   if (window.__vortexOverlay) return;
   window.__vortexOverlay = true;
@@ -8,7 +8,21 @@
   const send = (msg) => new Promise((res) => { try { chrome.runtime.sendMessage(msg, res); } catch { res(null); } });
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = (n) => { if (!n) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return i ? `${n.toFixed(n < 10 ? 2 : 1).replace(".", ",")} ${u[i]}` : `${n} B`; };
-  const STAR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff4d5a" stroke-width="2.6" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>';
+  const SVG = (d, w = 14) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const STAR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff4d5a" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>';
+  const DOTS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg>';
+  const X = SVG('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 13);
+  const SITE = location.hostname.replace(/^www\./, "");
+  const pageUrl = () => (IS_TOP ? location.href : document.referrer || location.href);
+
+  /* ---------------------------------------------------------- "Copiar endereço da imagem" e "Salvar imagem como" */
+  // O Vortex só baixa sozinho a imagem cujo endereço você copiou pelo botão direito; "Salvar imagem como" fica com o navegador.
+  document.addEventListener("contextmenu", (e) => {
+    const img = e.composedPath().find((n) => n instanceof HTMLImageElement);
+    if (!img) return;
+    const urls = [...new Set([img.currentSrc, img.src].filter((u) => u && /^https?:/i.test(u)))];
+    if (urls.length) send({ type: "ctx-image", urls, page: pageUrl() });
+  }, true);
 
   /* ---------------------------------------------------------- arquivos linkados na página */
   if (IS_TOP) {
@@ -42,13 +56,55 @@
     setTimeout(() => { pending = [document.documentElement]; flush(); obs.observe(document.documentElement, { childList: true, subtree: true }); }, 1200);
   }
 
+  /* ---------------------------------------------------------- feeds: o vídeo pertence a um post, não à página */
+  const FEEDS = [
+    { host: /(^|\.)(x|twitter)\.com$/, links: 'a[href*="/status/"]', page: /^\/[^/]+\/status\/\d+/,
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/[^/]+\/status\/\d+)/.exec(h); return m ? m[1] : ""; } },
+    { host: /(^|\.)instagram\.com$/, links: 'a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]', page: /^\/(?:[^/]+\/)?(p|reels?|tv)\/[\w-]+/,
+      clean: (h) => { const m = /instagram\.com\/(?:[^/]+\/)?(p|reels?|tv)\/([\w-]+)/.exec(h); return m ? `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/` : ""; } },
+    { host: /(^|\.)tiktok\.com$/, links: 'a[href*="/video/"]', page: /^\/@[^/]+\/video\/\d+/,
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/@[^/]+\/video\/\d+)/.exec(h); return m ? m[1] : ""; } },
+    { host: /(^|\.)facebook\.com$/, links: 'a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch/?v="], a[href*="/watch?v="]', page: /^\/(reel\/\d+|watch|[^/]+\/videos\/\d+)/,
+      clean: (h) => { try { const u = new URL(h); if (u.pathname.startsWith("/watch")) return u.searchParams.get("v") ? `${u.origin}/watch/?v=${u.searchParams.get("v")}` : ""; const m = /^\/(reel\/\d+|[^/]+\/videos\/(?:[^/]+\/)?\d+)/.exec(u.pathname); return m ? u.origin + m[0] : ""; } catch { return ""; } } },
+    { host: /(^|\.)threads\.(net|com)$/, links: 'a[href*="/post/"]', page: /^\/@[^/]+\/post\/[\w-]+/,
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/@[^/]+\/post\/[\w-]+)/.exec(h); return m ? m[1] : ""; } },
+    { host: /(^|\.)reddit\.com$/, links: 'a[href*="/comments/"]', page: /^\/r\/[^/]+\/comments\/\w+/, attr: "permalink",
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/r\/[^/]+\/comments\/\w+)/.exec(h); return m ? m[1] + "/" : ""; } },
+    { host: /(^|\.)bsky\.app$/, links: 'a[href*="/post/"]', page: /^\/profile\/[^/]+\/post\/\w+/,
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/profile\/[^/]+\/post\/\w+)/.exec(h); return m ? m[1] : ""; } },
+  ];
+  const FEED = IS_TOP ? FEEDS.find((f) => f.host.test(SITE)) || null : null;
+
+  /* Calculado na hora do clique, a partir do vídeo que está sob o botão: os feeds reaproveitam os elementos
+     enquanto você rola, então nada fica guardado de antes. Na dúvida, devolve "" (melhor avisar que baixar o vídeo errado). */
+  function postUrlFor(video) {
+    if (!FEED || !video) return "";
+    const abs = (h) => { try { return new URL(h, location.origin).href; } catch { return ""; } };
+    let el = video;
+    for (let depth = 0; el && el !== document.body && depth < 30; depth++, el = el.parentElement) {
+      if (FEED.attr) { const p = el.getAttribute?.(FEED.attr); if (p) { const u = FEED.clean(abs(p)); if (u) return u; } }
+      if (!el.querySelectorAll) continue;
+      const links = [...el.querySelectorAll(FEED.links)];
+      const uniq = [...new Set(links.map((a) => FEED.clean(a.href)).filter(Boolean))];
+      if (uniq.length === 1) return uniq[0];
+      if (uniq.length > 1) {
+        // vários posts no mesmo bloco (ex.: post com citação): vale o que tem a data/hora do próprio post
+        const timed = [...new Set(links.filter((a) => a.querySelector("time")).map((a) => FEED.clean(a.href)).filter(Boolean))];
+        if (timed.length === 1) return timed[0];
+        break;
+      }
+    }
+    const m = FEED.page.exec(location.pathname);   // página do próprio post ou visualizador de mídia
+    return m ? FEED.clean(location.origin + m[0]) : "";
+  }
+
   /* ---------------------------------------------------------- interface (shadow DOM isolado) */
   let cfg = null;
+  const hiddenHere = (c) => (c.overlayHiddenSites || "").split(",").map((s) => s.trim().replace(/^www\./, "")).filter(Boolean)
+    .some((h) => SITE === h || SITE.endsWith("." + h));
   send({ type: "config" }).then((c) => {
     cfg = c || {};
-    const host = location.hostname.replace(/^www\./, "");
-    const hidden = (cfg.overlayHiddenSites || "").split(",").map((s) => s.trim().replace(/^www\./, "")).filter(Boolean);
-    if (cfg.overlay === false || hidden.some((h) => host === h || host.endsWith("." + h))) return;
+    if (cfg.overlay === false || hiddenHere(cfg)) return;
     // Só monta o botão quando há vídeo neste frame (anúncios e frames vazios não pagam nada).
     const videos = document.getElementsByTagName("video");
     if (videos.length) return init();
@@ -69,16 +125,24 @@
     root.innerHTML = `<style>
       :host { all: initial; }
       * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
-      .btn { position: fixed; display: none; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 10px; border-radius: 17px;
-        border: 1px solid rgba(255,255,255,.22); background: rgba(10,10,12,.62); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-        color: #fff; font: 700 12.5px "Segoe UI", system-ui, sans-serif; cursor: pointer; pointer-events: auto; box-shadow: 0 8px 24px rgba(0,0,0,.35);
-        transition: opacity .15s, transform .15s; }
-      .btn:hover { background: rgba(20,20,24,.82); border-color: rgba(255,77,90,.6); }
-      .btn.ok { border-color: rgba(255,255,255,.5); }
-      .btn.float { cursor: grab; touch-action: none; }
-      .btn.float::before { content: ""; width: 4px; height: 14px; margin-right: 1px; opacity: .55;
-        background: radial-gradient(circle, #fff 1px, transparent 1.4px) 0 0 / 4px 4.6px; }
-      .btn.dragging { cursor: grabbing; transform: scale(1.04); box-shadow: 0 14px 34px rgba(0,0,0,.5); transition: none; }
+      .pill { position: fixed; display: none; align-items: center; height: 32px; padding: 0 3px; border-radius: 16px;
+        border: 1px solid rgba(255,255,255,.22); background: rgba(10,10,12,.66); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+        color: #fff; pointer-events: auto; box-shadow: 0 8px 24px rgba(0,0,0,.35); opacity: 0; transform: translateY(-3px);
+        transition: opacity .14s, transform .14s, border-color .15s; }
+      .pill.on { opacity: 1; transform: none; }
+      .pill:hover { border-color: rgba(255,77,90,.6); background: rgba(16,16,20,.84); }
+      .pill button { all: unset; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #d9d9de; height: 26px; border-radius: 13px; }
+      .pill button:hover { background: rgba(255,255,255,.1); color: #fff; }
+      .pill button:focus-visible { outline: 2px solid #ff4d5a; outline-offset: 1px; }
+      .pill .menu-b, .pill .x-b { width: 26px; }
+      .pill .go-b { gap: 7px; padding: 0 10px 0 8px; font: 700 12.5px "Segoe UI", system-ui, sans-serif; color: #fff; }
+      .pill.ok .go-b { color: #fff; }
+      .menu { position: fixed; display: none; min-width: 210px; padding: 6px; border-radius: 12px; background: rgba(16,16,20,.94);
+        border: 1px solid rgba(255,255,255,.14); box-shadow: 0 18px 44px rgba(0,0,0,.5); pointer-events: auto; backdrop-filter: blur(20px); }
+      .menu button { all: unset; display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+        color: #ededf0; font: 600 12.5px "Segoe UI", system-ui, sans-serif; }
+      .menu button:hover, .menu button:focus-visible { background: rgba(255,255,255,.08); }
+      .menu small { display: block; color: #9a9aa2; font-weight: 500; font-size: 11px; margin-top: 1px; }
       .panel { position: fixed; display: none; width: 330px; max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; padding: 16px; border-radius: 18px;
         background: rgba(16,16,20,.86); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
         box-shadow: 0 24px 60px rgba(0,0,0,.55); color: #ededf0; font-size: 13px; pointer-events: auto; flex-direction: column; gap: 12px; }
@@ -111,158 +175,157 @@
       .skel { height: 12px; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,.05), rgba(255,255,255,.12), rgba(255,255,255,.05)); background-size: 200% 100%; animation: sh 1.1s linear infinite; }
       @keyframes sh { to { background-position: -200% 0; } }
       .err { border-radius: 12px; padding: 10px 12px; background: rgba(245,165,36,.08); border: 1px solid rgba(245,165,36,.3); color: #ffd28a; font-size: 12px; line-height: 1.5; }
-      .alt { height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: none; color: #ededf0; font: 600 12.5px "Segoe UI", system-ui, sans-serif; cursor: pointer; }
     </style>
-    <button class="btn" part="btn" aria-label="Baixar este vídeo com o Vortex">${STAR}<span class="lbl">Baixar</span></button>
+    <div class="pill" role="group" aria-label="Vortex">
+      <button class="menu-b" type="button" aria-label="Mais opções do botão" title="Mais opções">${DOTS}</button>
+      <button class="go-b" type="button" aria-label="Baixar este vídeo com o Vortex">${STAR}<span class="lbl">Baixar</span></button>
+      <button class="x-b" type="button" aria-label="Ocultar o botão neste vídeo" title="Ocultar neste vídeo">${X}</button>
+    </div>
+    <div class="menu" role="menu"></div>
     <div class="panel" role="dialog" aria-label="Opções de download do Vortex"></div>`;
     (document.fullscreenElement || document.documentElement).append(hostEl);
 
-    const btn = root.querySelector(".btn"), lbl = root.querySelector(".lbl"), panel = root.querySelector(".panel");
-    let target = null, hideTimer = null, panelOpen = false, overUi = false, state = null;
+    const pill = root.querySelector(".pill"), go = root.querySelector(".go-b"), lbl = root.querySelector(".lbl");
+    const menu = root.querySelector(".menu"), panel = root.querySelector(".panel");
+    let target = null, hideTimer = null, panelOpen = false, menuOpen = false, overUi = false, state = null, shown = false;
+    const hiddenVideos = new WeakSet();
+
+    /* Três modos (opções da extensão):
+       "hotcorner" (padrão) — o botão surge quando o mouse chega perto do canto superior esquerdo do vídeo;
+       "hover" — surge com o mouse em qualquer parte do vídeo; "always" — fica visível enquanto o vídeo estiver na tela. */
+    const normMode = (m) => (m === "hover" || m === "always" ? m : "hotcorner");
+    let mode = normMode(cfg.overlayMode);
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area !== "local") return;
+      if (ch.overlayMode) { mode = normMode(ch.overlayMode.newValue); hide(true); }
+      if (ch.overlayHiddenSites && hiddenHere({ overlayHiddenSites: ch.overlayHiddenSites.newValue })) { closeAll(); hide(true); hostEl.remove(); }
+      if (ch.overlay && ch.overlay.newValue === false) { closeAll(); hide(true); hostEl.remove(); }
+    });
 
     const visibleVideos = () => [...document.querySelectorAll("video")].filter((v) => {
+      if (hiddenVideos.has(v)) return false;
       const r = v.getBoundingClientRect();
-      return r.width >= MIN_W && r.height >= MIN_H && r.bottom > 0 && r.top < innerHeight && getComputedStyle(v).visibility !== "hidden";
+      return r.width >= MIN_W && r.height >= MIN_H && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
+        && getComputedStyle(v).visibility !== "hidden";
     });
-    /* Três modos (opções da extensão): "float" — flutuante, arraste para onde quiser (lembrado por site);
-       "player" — preso ao canto do player; "corner" — fixo no canto da página. */
-    let mode = cfg.overlayMode || "float";
-    const SITE = location.hostname.replace(/^www\./, "");
-    let saved = null;   // posição arrastada no modo flutuante: { x, y } em frações da janela
-    chrome.storage.local.get(`pos:${SITE}`).then((r) => { saved = r[`pos:${SITE}`] || null; place(); }).catch(() => {});
-    chrome.storage.onChanged.addListener((ch) => {
-      if (ch.overlayMode) { mode = ch.overlayMode.newValue || "float"; place(); }
-      if (ch[`pos:${SITE}`]) { saved = ch[`pos:${SITE}`].newValue || null; place(); }
-    });
-    function anchor() {
-      const bw = btn.offsetWidth || 96, bh = btn.offsetHeight || 34;
-      if (mode === "corner") return { x: innerWidth - bw - 20, y: innerHeight - bh - 20 };
-      if (mode === "float" && saved) return { x: saved.x * innerWidth, y: saved.y * innerHeight };
-      const r = target.getBoundingClientRect();
-      return { x: r.right - bw - 12, y: r.top + 12 };
+    const inside = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    function zoneHit(v, x, y) {
+      const r = v.getBoundingClientRect();
+      if (mode !== "hotcorner") return inside(r, x, y);
+      const top = Math.max(r.top, 0), left = Math.max(r.left, 0);
+      const zw = Math.min(r.width, Math.max(170, Math.min(r.width * 0.3, 260)));
+      const zh = Math.min(r.height, Math.max(110, Math.min(r.height * 0.3, 180)));
+      return x >= left && x <= left + zw && y >= top && y <= top + zh && inside(r, x, y);
     }
+    const largest = () => visibleVideos().sort((a, b) => (!a.paused - !b.paused) * -1e9 + (b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight))[0] || null;
+
     function place() {
-      if (!target || !target.isConnected) { if (!panelOpen) hide(); return; }
-      const bw = btn.offsetWidth || 96, bh = btn.offsetHeight || 34;
-      const a = anchor();
-      const x = Math.max(8, Math.min(innerWidth - bw - 8, a.x)), y = Math.max(8, Math.min(innerHeight - bh - 8, a.y));
-      btn.style.left = `${x}px`; btn.style.top = `${y}px`;
-      btn.classList.toggle("float", mode === "float");
+      if (!target || !target.isConnected) { if (!panelOpen && !menuOpen) hide(true); return; }
+      const r = target.getBoundingClientRect();
+      const bw = pill.offsetWidth || 130, bh = pill.offsetHeight || 32;
+      const x = Math.max(8, Math.min(innerWidth - bw - 8, Math.max(r.left, 0) + 10));
+      const y = Math.max(8, Math.min(innerHeight - bh - 8, Math.max(r.top, 0) + 10));
+      pill.style.left = `${x}px`; pill.style.top = `${y}px`;
+      const below = (h) => y + bh + 8 + h <= innerHeight - 8;
       if (panelOpen) {
-        const pw = 330, ph = panel.offsetHeight || 300;
-        const below = y + bh + 10 + ph <= innerHeight - 8;
-        panel.style.left = `${Math.max(8, Math.min(innerWidth - pw - 8, x + bw - pw))}px`;
-        panel.style.top = `${below ? y + bh + 10 : Math.max(8, y - ph - 10)}px`;
+        const ph = panel.offsetHeight || 300;
+        panel.style.left = `${Math.max(8, Math.min(innerWidth - 338, x))}px`;
+        panel.style.top = `${below(ph) ? y + bh + 8 : Math.max(8, y - ph - 8)}px`;
+      }
+      if (menuOpen) {
+        const mh = menu.offsetHeight || 120;
+        menu.style.left = `${Math.max(8, Math.min(innerWidth - 228, x))}px`;
+        menu.style.top = `${below(mh) ? y + bh + 6 : Math.max(8, y - mh - 6)}px`;
       }
     }
-    // Arrastar o botão (modo flutuante). Clique simples continua abrindo o painel.
-    let drag = null, dragged = false;
-    btn.addEventListener("pointerdown", (e) => {
-      if (mode !== "float" || e.button !== 0) return;
-      const r = btn.getBoundingClientRect();
-      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY }; dragged = false;
-      btn.setPointerCapture(e.pointerId);
-    });
-    btn.addEventListener("pointermove", (e) => {
-      if (!drag) return;
-      if (!dragged && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
-      dragged = true; btn.classList.add("dragging");
-      saved = { x: (e.clientX - drag.dx) / innerWidth, y: (e.clientY - drag.dy) / innerHeight };
+    function show(video) {
+      clearTimeout(hideTimer);
+      if (target !== video) { target = video; if (panelOpen || menuOpen) closeAll(); }
+      if (!shown) { pill.style.display = "flex"; shown = true; requestAnimationFrame(() => pill.classList.add("on")); }
       place();
-    });
-    btn.addEventListener("pointerup", () => {
-      if (!drag) return;
-      drag = null; btn.classList.remove("dragging");
-      if (dragged) chrome.storage.local.set({ [`pos:${SITE}`]: saved }).catch(() => {});
-    });
-    btn.addEventListener("contextmenu", (e) => {   // botão direito: volta para o canto do player
-      if (mode !== "float") return;
-      e.preventDefault(); saved = null; chrome.storage.local.remove(`pos:${SITE}`).catch(() => {}); place();
-    });
-    function show(video, ms = 0) {
-      target = video; clearTimeout(hideTimer);
-      btn.style.display = "flex"; place();
-      if (ms) hideTimer = setTimeout(() => { if (!overUi && !panelOpen) hide(); }, ms);
     }
-    function hide() {
-      if (panelOpen) return;
-      if (mode !== "player" && visibleVideos().some((v) => !v.paused)) return;   // flutuante/canto: fica enquanto toca
-      btn.style.display = "none";
+    function hide(now = false) {
+      clearTimeout(hideTimer);
+      const doIt = () => { if (panelOpen || menuOpen || overUi) return; pill.classList.remove("on"); pill.style.display = "none"; shown = false; };
+      if (now) { overUi = false; doIt(); } else hideTimer = setTimeout(doIt, mode === "hotcorner" ? 450 : 700);
     }
+    function closeAll() { panelOpen = false; menuOpen = false; panel.style.display = "none"; menu.style.display = "none"; }
 
     let last = 0;
     const allVideos = document.getElementsByTagName("video");
     document.addEventListener("mousemove", (e) => {
-      const now = Date.now(); if (now - last < 90) return; last = now;
-      if (!allVideos.length && !panelOpen) return;
-      const v = visibleVideos().find((x) => { const r = x.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+      const now = Date.now(); if (now - last < 60) return; last = now;
+      if (!allVideos.length || panelOpen || menuOpen) return;
+      const hits = visibleVideos().filter((v) => zoneHit(v, e.clientX, e.clientY));
+      const v = hits[hits.length - 1];          // o de cima, quando há vídeos sobrepostos
       if (v) show(v);
-      else if (!overUi && !panelOpen) { clearTimeout(hideTimer); hideTimer = setTimeout(hide, 700); }
+      else if (mode === "always") { if (!target || !visibleVideos().includes(target)) { const l = largest(); l ? show(l) : hide(); } }
+      else if (!overUi) hide();
     }, true);
-    document.addEventListener("play", (e) => { if (e.target instanceof HTMLVideoElement && visibleVideos().includes(e.target)) show(e.target, 3500); }, true);
-    window.addEventListener("scroll", place, true);
+    const alwaysPick = () => { if (mode !== "always" || panelOpen || menuOpen) return; const cur = target && visibleVideos().includes(target) ? target : largest(); cur ? show(cur) : hide(true); };
+    document.addEventListener("play", (e) => { if (e.target instanceof HTMLVideoElement) setTimeout(alwaysPick, 50); }, true);
+    window.addEventListener("scroll", () => { place(); if (mode === "always") alwaysPick(); else if (shown && !panelOpen && !menuOpen && target && !visibleVideos().includes(target)) hide(true); }, true);
     window.addEventListener("resize", place);
     document.addEventListener("fullscreenchange", () => { (document.fullscreenElement || document.documentElement).append(hostEl); setTimeout(place, 50); });
-    btn.addEventListener("mouseenter", () => (overUi = true));
-    btn.addEventListener("mouseleave", () => (overUi = false));
-    panel.addEventListener("mouseenter", () => (overUi = true));
-    panel.addEventListener("mouseleave", () => (overUi = false));
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && panelOpen) closePanel(); }, true);
-    document.addEventListener("mousedown", (e) => { if (panelOpen && !e.composedPath().includes(hostEl)) closePanel(); }, true);
+    for (const el of [pill, panel, menu]) { el.addEventListener("mouseenter", () => (overUi = true)); el.addEventListener("mouseleave", () => { overUi = false; if (!panelOpen && !menuOpen && mode !== "always") hide(); }); }
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (panelOpen || menuOpen)) { closeAll(); hide(); } }, true);
+    document.addEventListener("mousedown", (e) => { if ((panelOpen || menuOpen) && !e.composedPath().includes(hostEl)) { closeAll(); hide(); } }, true);
+    setTimeout(alwaysPick, 400);
 
-    const genericTitle = (t) => !t || /^(page|index|video|watch|embed|player)(\s*\(\d+\))?$/i.test(t.trim());
-    const pageUrl = () => (IS_TOP ? location.href : document.referrer || location.href);
+    /* ---------------------------------------------------- × e menu ⋮ */
+    root.querySelector(".x-b").addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (target) hiddenVideos.add(target);
+      closeAll(); hide(true); target = null;
+    });
+    root.querySelector(".menu-b").addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (menuOpen) { closeAll(); return; }
+      panelOpen = false; panel.style.display = "none";
+      menu.innerHTML = `<button type="button" role="menuitem" data-m="video">Ocultar neste vídeo</button>
+        <button type="button" role="menuitem" data-m="site">Ocultar em ${esc(SITE)}<small>Volta a aparecer pelo ícone do Vortex no navegador</small></button>
+        <button type="button" role="menuitem" data-m="opts">Opções do botão…</button>`;
+      menuOpen = true; menu.style.display = "block"; place();
+    });
+    menu.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-m]"); if (!b) return;
+      e.stopPropagation();
+      const m = b.dataset.m; closeAll();
+      if (m === "video") { if (target) hiddenVideos.add(target); hide(true); target = null; }
+      if (m === "site") { await send({ type: "hide-site", host: SITE }); hide(true); }
+      if (m === "opts") send({ type: "open-options" });
+    });
 
-    /* Em feeds (X, Instagram, Reddit, TikTok) a página não é o vídeo: o link certo é o do post que contém o player. */
-    function postUrlFor(video) {
-      if (!video || !IS_TOP) return "";
-      const host = location.hostname.replace(/^www\./, "");
-      const clean = (h) => h.replace(/[?#].*$/, "").replace(/\/(photo|video|analytics|likes|retweets|quotes)(\/.*)?$/, "");
-      let el = video;
-      for (let depth = 0; el && el !== document.body && depth < 40; depth++, el = el.parentElement) {
-        if (/(^|\.)(x|twitter)\.com$/.test(host)) {
-          const a = el.querySelector?.('a[href*="/status/"] time')?.closest("a");
-          if (a) return clean(a.href);
-          if (el.tagName === "ARTICLE") { const b = el.querySelector('a[href*="/status/"]'); return b ? clean(b.href) : ""; }
-        } else if (/(^|\.)instagram\.com$/.test(host)) {
-          const a = el.querySelector?.('a[href*="/p/"], a[href*="/reel/"]');
-          if (a) return clean(a.href);
-          if (el.tagName === "ARTICLE") return "";
-        } else if (/(^|\.)reddit\.com$/.test(host)) {
-          const permalink = el.getAttribute?.("permalink");
-          if (permalink) return new URL(permalink, location.origin).href;
-        } else if (/(^|\.)tiktok\.com$/.test(host)) {
-          const a = el.querySelector?.('a[href*="/video/"]');
-          if (a) return clean(a.href);
-        } else {
-          return "";
-        }
-      }
-      return "";
-    }
-    const ogImage = () => (IS_TOP ? document.querySelector('meta[property="og:image"], meta[name="twitter:image"]')?.content || "" : "");
-    const probeMsg = () => ({ type: "probe", page: pageUrl(), frame: location.href, post: postUrlFor(target), top: IS_TOP });
+    /* ---------------------------------------------------- análise e envio */
+    const genericTitle = (t) => !t || /^(page|index|video|watch|embed|player|videoplayback)(\s*\(\d+\))?$/i.test(t.trim());
+    const ogImage = () => (IS_TOP && !FEED ? document.querySelector('meta[property="og:image"], meta[name="twitter:image"]')?.content || "" : "");
+    const probeMsg = () => ({ type: "probe", page: pageUrl(), frame: location.href, post: postUrlFor(target), top: IS_TOP, feed: !!FEED });
     function payloadFrom(r, opts) {
       if (r.kind === "file") return { url: r.url, page: r.page || pageUrl(), mode: "http", meta: { title: r.title, page_title: r.pageTitle, thumbnail: ogImage() } };
       return { url: r.source || r.url, page: r.page || pageUrl(), mode: "video", quality: opts.quality, container: opts.container,
         category: opts.category, remember: opts.remember, alwaysBest: opts.alwaysBest, ask: opts.ask,
         meta: { title: genericTitle(r.title) ? (r.pageTitle || r.title) : r.title, page_title: r.pageTitle, thumbnail: r.thumbnail || ogImage(), id: r.id,
-          duration: r.duration, uploader: r.uploader, uploader_id: r.uploader_id, description: r.description, tags: r.tags,
+          duration: r.duration, uploader: r.uploader, uploader_id: r.uploader_id, channel: r.channel, description: r.description, tags: r.tags,
           social: r.social, page_url: r.page },
         entries: r.kind === "playlist" ? r.entries : undefined };
     }
-    function flash(text) { lbl.textContent = text; btn.classList.add("ok"); setTimeout(() => { lbl.textContent = "Baixar"; btn.classList.remove("ok"); }, 2600); }
-    function closePanel() { panelOpen = false; panel.style.display = "none"; }
+    function flash(text) { lbl.textContent = text; pill.classList.add("ok"); setTimeout(() => { lbl.textContent = "Baixar"; pill.classList.remove("ok"); if (!overUi && mode !== "always") hide(); }, 2400); }
+    const NO_POST = { code: "nopost", error: "Não identifiquei de qual post é este vídeo. Abra o post (clique na data ou no horário dele) e tente de novo." };
+    async function analyze() {
+      const msg = probeMsg();
+      if (FEED && !msg.post) return NO_POST;     // num feed, nunca baixar "algum vídeo da aba"
+      return (await send(msg)) || { error: "O Vortex não respondeu." };
+    }
 
-    btn.addEventListener("click", async (e) => {
+    go.addEventListener("click", async (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (dragged) { dragged = false; return; }   // foi um arraste, não um clique
-      if (panelOpen) return closePanel();
+      if (panelOpen) { closeAll(); return; }
+      menuOpen = false; menu.style.display = "none";
       const p = await send({ type: "prefs" });
       if (p && p.ok && p.ask === false) {
         // Sem perguntas: analisa primeiro (para achar o vídeo certo) e envia com as escolhas lembradas.
         lbl.textContent = "Analisando…";
-        const r = await send(probeMsg());
+        const r = await analyze();
         if (!r || !r.ok) { lbl.textContent = "Baixar"; return openPanel(p, r); }
         const c = r.choice || {};
         const res = await send({ type: "add", payload: payloadFrom(r, { quality: c.always_best ? "best" : (c.quality || "best"), container: c.container || "mp4" }) });
@@ -274,10 +337,11 @@
     async function openPanel(p, known) {
       panelOpen = true; panel.style.display = "flex";
       if (p && !p.ok) return renderError(p);
+      if (known && !known.ok) return renderError(known);
       panel.innerHTML = `<div class="head"><div class="t"><b>Analisando o vídeo…</b><span>Buscando as qualidades disponíveis</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
         <div class="skel" style="width:90%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:80%"></div>`;
       place();
-      const res = known || await send(probeMsg());
+      const res = known || await analyze();
       if (!panelOpen) return;
       if (!res || !res.ok) return renderError(res || { error: "O Vortex não respondeu." });
       const c = res.choice || {};
@@ -289,10 +353,11 @@
     }
 
     function renderError(res) {
-      const unpaired = res.code === "unpaired", offline = res.code === "offline";
-      panel.innerHTML = `<div class="head"><div class="t"><b>${unpaired ? "Conecte a extensão ao Vortex" : offline ? "O Vortex está fechado" : "Vídeo não reconhecido"}</b></div><button class="x" data-x aria-label="Fechar">×</button></div>
+      const unpaired = res.code === "unpaired", offline = res.code === "offline", nopost = res.code === "nopost";
+      const title = unpaired ? "Conecte a extensão ao Vortex" : offline ? "O Vortex está fechado" : nopost ? "Abra o post do vídeo" : "Vídeo não reconhecido";
+      panel.innerHTML = `<div class="head"><div class="t"><b>${title}</b></div><button class="x" data-x aria-label="Fechar">×</button></div>
         <div class="err">${esc(unpaired ? "Clique em Conectar e aprove na janela do Vortex." : offline ? "Abra o Vortex e tente de novo." : res.error || "Não encontrei um vídeo nesta página.")}</div>
-        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
+        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline || nopost ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
       place();
     }
 
@@ -324,7 +389,7 @@
     panel.addEventListener("click", async (e) => {
       const t = e.target.closest("button"); if (!t) return;
       e.stopPropagation();
-      if (t.hasAttribute("data-x")) return closePanel();
+      if (t.hasAttribute("data-x")) { closeAll(); return; }
       if (t.hasAttribute("data-pair")) { panel.innerHTML = `<div class="muted">Aprove a conexão na janela do Vortex…</div>`; const r = await send({ type: "pair" }); return r && r.ok ? openPanel(await send({ type: "prefs" })) : renderError(r || {}); }
       if (t.dataset.q) { state.quality = t.dataset.q; if (state.quality !== "best") state.always = false; return render(); }
       if (t.dataset.f) { state.quality === "audio" ? (state.audio = t.dataset.f) : (state.container = t.dataset.f); return render(); }
@@ -335,7 +400,7 @@
           alwaysBest: state.always, ask: state.always ? false : undefined });
         t.textContent = "Enviando…";
         const res = await send({ type: "add", payload });
-        closePanel(); flash(res && res.ok ? "Enviado ✓" : "Falhou");
+        closeAll(); flash(res && res.ok ? "Enviado ✓" : "Falhou");
       }
     });
     panel.addEventListener("change", (e) => {

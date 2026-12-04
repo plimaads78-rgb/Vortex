@@ -7,8 +7,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import naming
+from .log import get_logger
 from .http_engine import DownloadError, DownloadStopped
 from .utils import resource_path, sanitize_filename
+
+log = get_logger("video")
 
 VIDEO_CONTAINERS = ["mp4", "mkv", "webm"]
 AUDIO_CONTAINERS = ["mp3", "m4a", "opus"]
@@ -301,7 +304,7 @@ class VideoDownloader:
         opts = _base_options(self.settings, logger, getattr(self.item, "proxy", ""))
         opts.update({
             "paths": {"home": str(tmp), "temp": str(tmp)},
-            "outtmpl": {"default": "%(title).120B [%(id)s].%(ext)s"},
+            "outtmpl": {"default": "%(title).120B.%(ext)s"},   # o nome final é decidido pelo Vortex (naming)
             "updatetime": False,          # o Vortex carimba a data correta ao concluir
             "continuedl": True,
             "windowsfilenames": True,
@@ -326,6 +329,7 @@ class VideoDownloader:
                 self.nice_name = naming.build(info, self.item.page_url or self.item.url,
                                               getattr(self.item, "page_title", ""))
             except Exception:  # noqa: BLE001
+                log.exception("nome do arquivo")
                 self.nice_name = ""
             if self.nice_name:
                 self.item.title = self.nice_name

@@ -143,6 +143,12 @@
         color: #ededf0; font: 600 12.5px "Segoe UI", system-ui, sans-serif; }
       .menu button:hover, .menu button:focus-visible { background: rgba(255,255,255,.08); }
       .menu small { display: block; color: #9a9aa2; font-weight: 500; font-size: 11px; margin-top: 1px; }
+      .menu .cap { padding: 6px 10px 4px; color: #8f8f96; font: 700 10px "Segoe UI", system-ui, sans-serif; letter-spacing: .12em; }
+      .menu .radio { display: flex; align-items: center; gap: 9px; }
+      .menu .radio i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #6e6e75; flex-shrink: 0; }
+      .menu .radio.on i { border: 4px solid #ff4d5a; }
+      .menu hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 5px 4px; }
+      .menu .note { padding: 8px 10px; color: #ffd28a; font: 600 11.5px "Segoe UI", system-ui, sans-serif; line-height: 1.45; }
       .panel { position: fixed; display: none; width: 330px; max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; padding: 16px; border-radius: 18px;
         background: rgba(16,16,20,.86); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
         box-shadow: 0 24px 60px rgba(0,0,0,.55); color: #ededf0; font-size: 13px; pointer-events: auto; flex-direction: column; gap: 12px; }
@@ -282,19 +288,48 @@
       e.preventDefault(); e.stopPropagation();
       if (menuOpen) { closeAll(); return; }
       panelOpen = false; panel.style.display = "none";
-      menu.innerHTML = `<button type="button" role="menuitem" data-m="video">Ocultar neste vídeo</button>
+      const modes = [["hotcorner", "Perto do canto superior esquerdo"], ["hover", "Ao passar o mouse no vídeo"], ["always", "Sempre visível"]];
+      menu.innerHTML = `<div class="cap">QUANDO O BOTÃO APARECE</div>
+        ${modes.map(([k, t]) => `<button type="button" role="menuitemradio" aria-checked="${k === mode}" class="radio ${k === mode ? "on" : ""}" data-mode="${k}"><i></i>${t}</button>`).join("")}
+        <hr><button type="button" role="menuitem" data-m="video">Ocultar neste vídeo</button>
         <button type="button" role="menuitem" data-m="site">Ocultar em ${esc(SITE)}<small>Volta a aparecer pelo ícone do Vortex no navegador</small></button>
-        <button type="button" role="menuitem" data-m="opts">Opções do botão…</button>`;
+        <button type="button" role="menuitem" data-m="opts">Todas as opções da extensão…</button>`;
       menuOpen = true; menu.style.display = "block"; place();
     });
     menu.addEventListener("click", async (e) => {
-      const b = e.target.closest("[data-m]"); if (!b) return;
       e.stopPropagation();
-      const m = b.dataset.m; closeAll();
+      const r = e.target.closest("[data-mode]");
+      if (r) {   // salvo direto aqui (não depende de mais nada da extensão)
+        mode = r.dataset.mode;
+        try { await chrome.storage.local.set({ overlayMode: mode }); } catch { /* */ }
+        closeAll(); flash("Salvo ✓"); return;
+      }
+      const b = e.target.closest("[data-m]"); if (!b) return;
+      const m = b.dataset.m;
+      if (m === "opts") {
+        const ok = await Promise.race([send({ type: "open-options" }), new Promise((res) => setTimeout(() => res(null), 1500))]);
+        if (ok) { closeAll(); return; }
+        menu.innerHTML = `<div class="note">${esc(STALE_TEXT)}</div>`; place(); return;
+      }
+      closeAll();
       if (m === "video") { if (target) hiddenVideos.add(target); hide(true); target = null; }
-      if (m === "site") { await send({ type: "hide-site", host: SITE }); hide(true); }
-      if (m === "opts") send({ type: "open-options" });
+      if (m === "site") {
+        const ok = await send({ type: "hide-site", host: SITE });
+        if (!ok) {   // fundo da extensão desatualizado: grava direto
+          try { const c = await chrome.storage.local.get("overlayHiddenSites"); const list = String(c.overlayHiddenSites || "").split(",").map((x) => x.trim()).filter(Boolean); if (!list.includes(SITE)) list.push(SITE); await chrome.storage.local.set({ overlayHiddenSites: list.join(", ") }); } catch { /* */ }
+        }
+        hide(true);
+      }
     });
+
+    /* ---------------------------------------------------- versão (depois de atualizar o Vortex) */
+    const MY_VERSION = chrome.runtime.getManifest().version;
+    const STALE_TEXT = "O navegador ainda está usando a parte antiga da extensão. Feche e abra o navegador de novo (ou recarregue a extensão do Vortex na página de extensões).";
+    let stale = null;
+    const isStale = async () => {
+      if (stale === null) { const v = await send({ type: "version", have: MY_VERSION }); stale = v !== MY_VERSION; if (!stale) return false; setTimeout(() => (stale = null), 4000); }
+      return stale;
+    };
 
     /* ---------------------------------------------------- análise e envio */
     const genericTitle = (t) => !t || /^(page|index|video|watch|embed|player|videoplayback)(\s*\(\d+\))?$/i.test(t.trim());
@@ -321,6 +356,7 @@
       e.preventDefault(); e.stopPropagation();
       if (panelOpen) { closeAll(); return; }
       menuOpen = false; menu.style.display = "none";
+      if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
       const p = await send({ type: "prefs" });
       if (p && p.ok && p.ask === false) {
         // Sem perguntas: analisa primeiro (para achar o vídeo certo) e envia com as escolhas lembradas.
@@ -354,10 +390,11 @@
 
     function renderError(res) {
       const unpaired = res.code === "unpaired", offline = res.code === "offline", nopost = res.code === "nopost";
-      const title = unpaired ? "Conecte a extensão ao Vortex" : offline ? "O Vortex está fechado" : nopost ? "Abra o post do vídeo" : "Vídeo não reconhecido";
+      const title = unpaired ? "Conecte a extensão ao Vortex" : offline ? "O Vortex está fechado" : nopost ? "Abra o post do vídeo"
+        : res.code === "stale" ? "Extensão atualizada" : res.code === "login" ? "Este post pede login" : "Vídeo não reconhecido";
       panel.innerHTML = `<div class="head"><div class="t"><b>${title}</b></div><button class="x" data-x aria-label="Fechar">×</button></div>
         <div class="err">${esc(unpaired ? "Clique em Conectar e aprove na janela do Vortex." : offline ? "Abra o Vortex e tente de novo." : res.error || "Não encontrei um vídeo nesta página.")}</div>
-        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline || nopost ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
+        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline || nopost || res.code === "stale" || res.code === "login" ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
       place();
     }
 

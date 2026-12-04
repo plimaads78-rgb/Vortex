@@ -17,7 +17,7 @@ from .config import PRIVATE
 from .http_engine import DownloadError, name_from_url
 from .models import STATUS_LABELS
 from .utils import category_for, file_ext, sanitize_filename
-from .video_engine import find_deno, find_ffmpeg, host_of, is_supported, probe, ytdlp_version
+from .video_engine import find_deno, find_ffmpeg, host_of, is_supported, probe, remember_cookies, ytdlp_version
 
 MEDIA_EXT = {"m3u8", "mpd", "mp4", "webm", "mkv", "mov", "m4v", "mp3", "m4a", "ogg", "opus", "flac", "wav"}
 
@@ -47,6 +47,15 @@ def changelog_all() -> list[dict]:
 def changelog_for(version: str) -> str:
     """Trecho do CHANGELOG.md da versão (mostrado depois de uma atualização)."""
     return next((v["notes"] for v in changelog_all() if v["version"] == version), "")
+
+
+IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg", "jfif", "heic"}
+
+
+def _looks_like_image(url: str) -> bool:
+    low = url.lower()
+    return (file_ext(name_from_url(url)) in IMAGE_EXT or bool(re.search(r"[?&](format|fm)=(jpe?g|png|webp|gif|avif)", low))
+            or any(h in low for h in ("pbs.twimg.com/media", "cdninstagram.com", "fbcdn.net", "/images/", "/img/")))
 
 
 def _looks_like_page_only(url: str) -> bool:
@@ -319,6 +328,7 @@ class VortexService:
 
     # ------------------------------------------------------------ ponte do navegador
     def bridge_add(self, data: dict) -> dict:
+        remember_cookies(data.get("cookieJar"))
         self._mark_seen(str(data.get("url") or ""))
         res = self.add(data, from_browser=True)
         if not data.get("silent"):
@@ -329,6 +339,7 @@ class VortexService:
         return res
 
     def bridge_probe(self, data: dict) -> dict:
+        remember_cookies(data.get("cookieJar"))
         res = self.probe(str(data.get("url") or ""), data.get("candidates") or [], str(data.get("page") or ""),
                          str(data.get("title") or "")[:300],
                          proxy=tor.proxy_for(data, str(data.get("url") or ""), self.settings))
@@ -344,6 +355,10 @@ class VortexService:
             self.extensions_seen[browser] = {"version": str(data.get("version") or "")[:20], "at": time.time(),
                                              "incognito": data.get("incognito")}
             log.info("extensão ativa: %s %s (janelas privadas: %s)", browser, data.get("version"), data.get("incognito"))
+            # Firefox e Tor usam uma cópia da extensão no perfil: depois de atualizar o Vortex, é preciso reinstalar
+            key = {"Tor Browser": "tor", "Firefox": "firefox"}.get(browser)
+            if key and str(data.get("version") or "") != VERSION:
+                self.push("extension_outdated", {"browser": browser, "key": key, "version": str(data.get("version") or "")})
         return {"ok": True, "ask": bool(self.settings.get("ask_video_options")),
                 "alwaysBest": bool(self.settings.get("always_best")), "categories": self.info()["categories"]}
 
@@ -442,6 +457,14 @@ class VortexService:
                 if now - t > ttl:
                     store.pop(u, None)
         hint = self._take_hint(text)
+        if hint is None:
+            # A dica ("botão direito numa imagem") pode chegar depois da cópia, quando o navegador acorda a extensão.
+            # Links de imagem (como os do X, que não terminam em .jpg) esperam um pouco mais.
+            wait = 2.0 if _looks_like_image(text) else 0.5
+            t_end = time.time() + wait
+            while hint is None and time.time() < t_end:
+                time.sleep(0.1)
+                hint = self._take_hint(text)
         if hint is not None:
             if self.settings.get("copy_image_download", True):
                 self._download_copied_image(text, hint)

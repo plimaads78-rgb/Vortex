@@ -123,7 +123,9 @@ async function buildProbe(tabId, msg, sender) {
     [...map.values()].filter((m) => m.type === "stream" || m.type === "video").sort((a, b) => (b.size || 0) - (a.size || 0))
       .slice(0, 6).forEach((m) => push({ url: m.url, type: m.type, size: m.size, mime: m.mime || "" }));
   }
-  return { url: page, page, title, candidates: candidates.slice(0, 16), network: IS_TOR ? "tor" : "" };
+  const cookieJarData = msg.post ? await cookieJar(msg.post) : [];
+  return { url: page, page, title, candidates: candidates.slice(0, 16), network: IS_TOR ? "tor" : "",
+    cookieJar: cookieJarData.length ? cookieJarData : undefined };
 }
 
 /* ------------------------------------------------------------ notificações e envio */
@@ -136,6 +138,7 @@ const IS_TOR = typeof VORTEX_BUILD !== "undefined" && VORTEX_BUILD.browser === "
 async function addToVortex(payload) {
   if (IS_TOR) payload.network = "tor";   // o Vortex baixa pela rede Tor (não expõe o IP e abre .onion)
   if (payload.mode !== "video" && !payload.cookies) payload.cookies = await cookieHeader(payload.url);
+  if (payload.mode === "video") { const jar = await cookieJar(payload.url); if (jar.length) payload.cookieJar = jar; }
   payload.userAgent = navigator.userAgent;
   let res = await vortexCall("/add", payload);
   if (!res.ok && res.code === "unpaired") {
@@ -178,11 +181,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "add": { prefsCache.at = 0; return reply(await addToVortex(msg.payload)); }
       case "pair": return reply(await pairWithVortex());
       case "status": {
+        selfUpdate();
         const cfg = await getConfig();
         const online = await pingVortex(cfg);
         let paired = false;
         if (online && cfg.token) paired = (await vortexCall("/prefs", {})).ok;
-        return reply({ online, paired, overlay: cfg.overlay });
+        return reply({ online, paired, overlay: cfg.overlay, extVersion: chrome.runtime.getManifest().version, appVersion: online ? globalThis.vortexAppVersion || "" : "" });
       }
       case "config": return reply(await getConfig());
       case "ctx-image": {
@@ -210,6 +214,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply(true);
       }
       case "open-options": chrome.runtime.openOptionsPage(); return reply(true);
+      case "version": {
+        const mine = chrome.runtime.getManifest().version;
+        if (msg.have && msg.have !== mine) selfUpdate(true);   // a página já tem a versão nova: recarrega o fundo
+        return reply(mine);
+      }
       default: return reply(null);
     }
   })();
@@ -316,7 +325,26 @@ const pairingReady = (async () => {
   hello();
 })();
 
+/* O Vortex atualiza a pasta da extensão junto com o programa. Nos navegadores baseados no Chrome a extensão roda
+   dessa pasta: quando o manifest no disco tem outra versão, ela se recarrega sozinha (nada de recarregar à mão). */
+let lastSelfCheck = 0;
+async function selfUpdate(force = false) {
+  if (!force && Date.now() - lastSelfCheck < 30000) return false;
+  lastSelfCheck = Date.now();
+  try {
+    const r = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" });
+    const disk = await r.json();
+    if (disk && disk.version && disk.version !== chrome.runtime.getManifest().version) {
+      console.warn(`Vortex: extensão atualizada no disco (${disk.version}); recarregando`);
+      chrome.runtime.reload();
+      return true;
+    }
+  } catch { /* pacote instalado (Firefox/Tor): atualiza pelo botão Reinstalar do Vortex */ }
+  return false;
+}
+
 async function hello() {
+  if (await selfUpdate(true)) return;
   const cfg = await getConfig();
   if (!cfg.token) return;
   let incognito = null;

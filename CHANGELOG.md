@@ -1,5 +1,18 @@
 # Registro de mudanças
 
+## 1.1.1 — 04/12/2026
+
+- X e outras redes: posts que só abrem para quem está logado agora baixam. A extensão usa a sessão do próprio
+  navegador, só na memória e só durante aquele download. Num feed, o download é sempre o do post clicado, e nunca o de
+  outro vídeo já reproduzido na página.
+- "Copiar endereço da imagem" também funciona no X, onde os endereços das imagens não terminam em .jpg e a cópia
+  pode chegar antes do aviso da extensão.
+- O menu ⋮ do botão traz as opções ali mesmo: quando o botão aparece, ocultar no vídeo ou no site. "Todas as opções"
+  abre a página da extensão.
+- Depois de uma atualização do Vortex, a extensão nos navegadores baseados no Chrome se recarrega sozinha. O ícone da
+  extensão mostra as versões, e o botão avisa se o navegador ainda estiver com a parte antiga.
+- Firefox e Tor Browser: o Vortex avisa quando a extensão instalada no navegador precisa ser reinstalada.
+
 ## 1.1.0 — 04/12/2026
 
 **Botão sobre os vídeos**

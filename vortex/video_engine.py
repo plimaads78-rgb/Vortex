@@ -1,8 +1,11 @@
 """Vídeos e áudios via yt-dlp: análise de qualidades e formatos, playlists e download."""
+import os
 import shutil
 import sys
+import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -112,7 +115,7 @@ def classify_error(text: str) -> tuple[str, str]:
         return "unsupported", "Este site não foi reconhecido como site de vídeo."
     if any(k in low for k in ("sign in", "login", "log in", "cookies", "private video", "age-restricted",
                               "age restricted", "confirm you", "members-only", "premium")):
-        return "login", "O site pede login para este conteúdo."
+        return "login", "O site pede login para este conteúdo. Entre na sua conta no navegador e tente de novo."
     if "ffmpeg" in low:
         return "ffmpeg", "O FFmpeg é necessário para esta qualidade e não foi encontrado."
     if "http error 429" in low or "too many requests" in low:
@@ -127,6 +130,80 @@ def classify_error(text: str) -> tuple[str, str]:
         return "expired", "O site recusou o acesso (link expirado ou bloqueado)."
     text = (text or "").replace("ERROR: ", "").strip()
     return "generic", (text[:280] or "Falha ao baixar o vídeo.")
+
+
+# ------------------------------------------------------------------ login do navegador (só em memória)
+# Posts restritos no X, perfis privados etc. só abrem logado. A extensão manda os cookies do próprio
+# navegador para esses sites; o Vortex guarda só na memória e grava um arquivo temporário apenas durante a análise ou
+# o download, apagado em seguida. Nada disso vai para o disco de forma permanente.
+_site_cookies: dict[str, tuple[float, list]] = {}
+_COOKIE_TTL = 6 * 3600
+_cookie_lock = threading.Lock()
+
+
+def remember_cookies(jar) -> None:
+    if not isinstance(jar, list):
+        return
+    by_domain: dict[str, list] = {}
+    for c in jar[:400]:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        dom = str(c.get("domain") or "").lstrip(".").lower()
+        if dom:
+            by_domain.setdefault(dom, []).append(c)
+    now = time.time()
+    with _cookie_lock:
+        for dom, cookies in by_domain.items():
+            _site_cookies[dom] = (now, cookies)
+
+
+def _cookies_for(url: str) -> list:
+    host = host_of(url)
+    if not host:
+        return []
+    now = time.time()
+    out = []
+    with _cookie_lock:
+        for dom, (t, cookies) in list(_site_cookies.items()):
+            if now - t > _COOKIE_TTL:
+                _site_cookies.pop(dom, None)
+                continue
+            if host == dom or host.endswith("." + dom) or dom.endswith("." + host):
+                out.extend(cookies)
+        # o X responde por x.com e twitter.com
+        if host.endswith(("x.com", "twitter.com")):
+            for dom in ("x.com", "twitter.com"):
+                hit = _site_cookies.get(dom)
+                if hit and now - hit[0] <= _COOKIE_TTL:
+                    out.extend(c for c in hit[1] if c not in out)
+    return out
+
+
+@contextmanager
+def _cookie_file(url: str):
+    jar = _cookies_for(url)
+    if not jar:
+        yield None
+        return
+    fd, path = tempfile.mkstemp(prefix="vx-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+            for c in jar:
+                dom = str(c.get("domain") or "")
+                host_only = bool(c.get("hostOnly")) or not dom.startswith(".")
+                dom = dom.lstrip(".") if host_only else "." + dom.lstrip(".")
+                name = str(c.get("name")).replace("\t", " ").replace("\n", " ")
+                value = str(c.get("value") or "").replace("\t", " ").replace("\n", " ")
+                f.write("\t".join([dom, "FALSE" if host_only else "TRUE", str(c.get("path") or "/"),
+                                   "TRUE" if c.get("secure") else "FALSE", str(int(c.get("expirationDate") or 0)),
+                                   name, value]) + "\n")
+        yield path
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def _base_options(settings, logger: _Logger, proxy: str = "") -> dict:
@@ -187,8 +264,12 @@ def probe(url: str, settings, use_cache: bool = True, proxy: str = "") -> dict:
     opts = _base_options(settings, logger, proxy)
     opts.update({"skip_download": True, "extract_flat": "in_playlist", "playlistend": 300})
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        with _cookie_file(url) as cookie_path:
+            if cookie_path:
+                opts["cookiefile"] = cookie_path
+                opts.pop("cookiesfrombrowser", None)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
     except Exception as e:  # noqa: BLE001
         code, msg = classify_error(logger.errors[-1] if logger.errors else str(e))
         err = DownloadError(msg)
@@ -362,8 +443,13 @@ class VideoDownloader:
         logger = _Logger()
         self.item.detail = "Analisando link…"
         try:
-            with yt_dlp.YoutubeDL(self._options(tmp, logger)) as ydl:
-                ydl.download([self.item.url])
+            opts = self._options(tmp, logger)
+            with _cookie_file(self.item.url) as cookie_path:
+                if cookie_path:
+                    opts["cookiefile"] = cookie_path
+                    opts.pop("cookiesfrombrowser", None)
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.download([self.item.url])
         except Exception as e:  # noqa: BLE001
             if self.stop.is_set():
                 raise DownloadStopped() from e

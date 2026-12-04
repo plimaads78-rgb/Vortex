@@ -864,6 +864,7 @@ function onEvent(ev) {
     case "queue_done": toast({ title: "Fila concluída", text: "Todos os downloads terminaram." }); break;
     case "engine": toast({ title: "Motor de vídeo atualizado", text: "Reabra o Vortex para usar a versão nova." }); break;
     case "open_add": openAdd(d.url || ""); break;
+    case "extension_outdated": toast({ kind: "brand", title: `Atualize a extensão no ${d.browser}`, text: `Ela está na versão ${d.version || "anterior"}. Feche o navegador e clique em Reinstalar.`, timeout: 0, actions: [{ label: "Reinstalar", fn: () => openBrowsers(d.key) }] }); break;
     case "select": S.selected = d.id; S.drawerKey = ""; renderList(); renderDrawer(); break;
     case "update": openUpdate(d); break;
     case "open_browsers": openBrowsers(d.focus || ""); break;

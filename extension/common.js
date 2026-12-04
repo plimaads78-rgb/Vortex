@@ -27,7 +27,9 @@ async function pingVortex(cfg) {
   const timer = setTimeout(() => ctrl.abort(), 1200);
   try {
     const r = await fetch(`http://127.0.0.1:${cfg.port}/ping`, { signal: ctrl.signal });
-    return (await r.json()).app === "Vortex";
+    const j = await r.json();
+    globalThis.vortexAppVersion = j.version || "";
+    return j.app === "Vortex";
   } catch {
     return false;
   } finally {
@@ -83,6 +85,27 @@ async function vortexCall(route, body) {
     console.warn("Vortex: falha ao chamar o programa:", String(e && e.message || e));
     return { ok: false, code: "offline", error: "O Vortex não está aberto neste computador." };
   }
+}
+
+/* Sites que mostram certos posts só para quem está logado (ex.: posts restritos no X).
+   Para eles, o Vortex recebe os cookies do próprio navegador — usados só na memória, para aquele download. */
+const LOGIN_SITES = /(^|\.)(x\.com|twitter\.com|instagram\.com|tiktok\.com|facebook\.com|threads\.net|threads\.com|reddit\.com|bsky\.app)$/i;
+async function cookieJar(url) {
+  let host = ""; try { host = new URL(url).hostname; } catch { return []; }
+  if (!LOGIN_SITES.test(host)) return [];
+  const urls = [url];
+  if (/(^|\.)(x|twitter)\.com$/i.test(host)) urls.push("https://x.com/", "https://twitter.com/");
+  const out = []; const seen = new Set();
+  for (const u of urls) {
+    try {
+      for (const c of await chrome.cookies.getAll({ url: u })) {
+        const k = `${c.domain}|${c.path}|${c.name}`; if (seen.has(k)) continue; seen.add(k);
+        out.push({ domain: c.domain, hostOnly: !!c.hostOnly, path: c.path, secure: !!c.secure, httpOnly: !!c.httpOnly,
+          expirationDate: c.expirationDate || 0, name: c.name, value: c.value });
+      }
+    } catch { /* sem permissão */ }
+  }
+  return out;
 }
 
 async function cookieHeader(url) {

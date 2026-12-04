@@ -29,6 +29,10 @@
 
   // status
   const st = await chrome.runtime.sendMessage({ type: "status" });
+  const page = chrome.runtime.getManifest().version;
+  // versões à vista: ajuda a perceber quando o navegador ainda roda a parte antiga da extensão
+  $("ver").textContent = `Extensão ${st && st.extVersion || "antiga"}${st && st.appVersion ? ` · Vortex ${st.appVersion}` : ""}`;
+  if (!st || st.extVersion !== page) $("ver").textContent += " · reinicie o navegador";
   const status = $("status"), text = $("status-text");
   if (!st.online) { status.className = "status off"; text.textContent = "Vortex fechado"; }
   else if (!st.paired) {

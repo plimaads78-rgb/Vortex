@@ -5,6 +5,7 @@
   const mode = ["hover", "always"].includes(cfg.overlayMode) ? cfg.overlayMode : "hotcorner";
   for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === mode;
   $("capture-images").checked = !!cfg.captureImages;
+  $("corner").value = ["tl", "tr", "bl", "br"].includes(cfg.overlayCorner) ? cfg.overlayCorner : "tl";
   $("hidden-sites").value = cfg.overlayHiddenSites;
   $("intercept").checked = cfg.intercept;
   $("min-size").value = cfg.minSizeKB;
@@ -32,6 +33,7 @@
       overlay: $("overlay").checked,
       overlayMode: (document.querySelector('input[name="mode"]:checked') || {}).value || "hotcorner",
       captureImages: $("capture-images").checked,
+      overlayCorner: $("corner").value,
       overlayHiddenSites: $("hidden-sites").value.trim(),
       intercept: $("intercept").checked,
       minSizeKB: Math.max(0, Number($("min-size").value) || 0),

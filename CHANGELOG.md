@@ -1,5 +1,11 @@
 # Registro de mudanças
 
+## 1.1.2 — 04/12/2026
+
+- Escolha o canto do vídeo onde o botão **Baixar** fica: superior esquerdo (padrão), superior direito, inferior
+  esquerdo ou inferior direito. Nos cantos de baixo, ele fica acima da barra de controles do player. Dá para mudar no
+  menu ⋮ do próprio botão ou nas opções da extensão, e o "aparece perto do canto" segue o canto escolhido.
+
 ## 1.1.1 — 04/12/2026
 
 - X e outras redes: posts que só abrem para quem está logado agora baixam. A extensão usa a sessão do próprio
@@ -16,7 +22,7 @@
 ## 1.1.0 — 04/12/2026
 
 **Botão sobre os vídeos**
-- Fica oculto e surge quando o mouse chega perto do canto superior esquerdo do vídeo. Nas opções da extensão dá para
+- Fica oculto e surge quando o mouse chega perto do canto do vídeo. Nas opções da extensão dá para
   escolher "ao passar o mouse" ou "sempre visível".
 - Novo × para ocultar o botão naquele vídeo e menu ⋮ com "Ocultar neste site". O ícone do Vortex no navegador traz o
   botão de volta.

@@ -21,13 +21,20 @@
     </section>
 
     <section>
-      <label class="switch-row"><span><b>Botão “Baixar” sobre os vídeos</b><span class="hint">Fica no canto superior esquerdo do vídeo, com × para ocultar e ⋮ para mais opções.</span></span><input type="checkbox" id="overlay"></label>
+      <label class="switch-row"><span><b>Botão “Baixar” sobre os vídeos</b><span class="hint">Fica num canto do vídeo, com × para ocultar e ⋮ para mudar o canto e outras opções.</span></span><input type="checkbox" id="overlay"></label>
       <label>Quando o botão aparece</label>
       <div class="modes" role="radiogroup" aria-label="Quando o botão aparece">
-        <label class="mode"><input type="radio" name="mode" value="hotcorner"><span><b>Perto do canto superior esquerdo</b><span class="hint">Fica oculto e surge quando o mouse chega perto do canto do vídeo. Recomendado.</span></span></label>
+        <label class="mode"><input type="radio" name="mode" value="hotcorner"><span><b>Ao chegar perto do canto</b><span class="hint">Fica oculto e surge quando o mouse chega perto do canto escolhido abaixo. Recomendado.</span></span></label>
         <label class="mode"><input type="radio" name="mode" value="hover"><span><b>Ao passar o mouse sobre o vídeo</b><span class="hint">Surge com o mouse em qualquer parte do vídeo e some ao sair.</span></span></label>
         <label class="mode"><input type="radio" name="mode" value="always"><span><b>Sempre visível</b><span class="hint">Fica sobre o vídeo enquanto ele estiver na tela.</span></span></label>
       </div>
+      <label for="corner">Canto do vídeo onde o botão fica</label>
+      <select id="corner">
+        <option value="tl">Superior esquerdo</option>
+        <option value="tr">Superior direito</option>
+        <option value="bl">Inferior esquerdo (acima dos controles do player)</option>
+        <option value="br">Inferior direito (acima dos controles do player)</option>
+      </select>
       <label for="hidden-sites">Sites onde o botão fica oculto (separados por vírgula)</label>
       <input id="hidden-sites" type="text" placeholder="ex.: netflix.com, primevideo.com">
     </section>

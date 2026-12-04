@@ -148,6 +148,14 @@
       .menu .radio i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #6e6e75; flex-shrink: 0; }
       .menu .radio.on i { border: 4px solid #ff4d5a; }
       .menu hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 5px 4px; }
+      .menu .corners { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 4px 4px; }
+      .menu .corners button { display: flex; align-items: center; gap: 7px; padding: 7px 8px; font-size: 11.5px; border: 1px solid transparent; }
+      .menu .corners button.on { background: rgba(229,32,46,.16); border-color: rgba(255,77,90,.5); }
+      .menu .pos { position: relative; width: 18px; height: 12px; border: 1.5px solid #8f8f96; border-radius: 3px; flex-shrink: 0; }
+      .menu .pos::after { content: ""; position: absolute; width: 5px; height: 4px; border-radius: 1px; background: #ff4d5a; }
+      .menu .pos.tl::after { left: 1px; top: 1px; } .menu .pos.tr::after { right: 1px; top: 1px; }
+      .menu .pos.bl::after { left: 1px; bottom: 1px; } .menu .pos.br::after { right: 1px; bottom: 1px; }
+      .menu { min-width: 250px; }
       .menu .note { padding: 8px 10px; color: #ffd28a; font: 600 11.5px "Segoe UI", system-ui, sans-serif; line-height: 1.45; }
       .panel { position: fixed; display: none; width: 330px; max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; padding: 16px; border-radius: 18px;
         background: rgba(16,16,20,.86); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
@@ -201,9 +209,13 @@
        "hover" — surge com o mouse em qualquer parte do vídeo; "always" — fica visível enquanto o vídeo estiver na tela. */
     const normMode = (m) => (m === "hover" || m === "always" ? m : "hotcorner");
     let mode = normMode(cfg.overlayMode);
+    // canto do vídeo onde o botão fica: tl (padrão) | tr | bl | br
+    const normCorner = (c) => (["tl", "tr", "bl", "br"].includes(c) ? c : "tl");
+    let corner = normCorner(cfg.overlayCorner);
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== "local") return;
       if (ch.overlayMode) { mode = normMode(ch.overlayMode.newValue); hide(true); }
+      if (ch.overlayCorner) { corner = normCorner(ch.overlayCorner.newValue); place(); }
       if (ch.overlayHiddenSites && hiddenHere({ overlayHiddenSites: ch.overlayHiddenSites.newValue })) { closeAll(); hide(true); hostEl.remove(); }
       if (ch.overlay && ch.overlay.newValue === false) { closeAll(); hide(true); hostEl.remove(); }
     });
@@ -218,10 +230,13 @@
     function zoneHit(v, x, y) {
       const r = v.getBoundingClientRect();
       if (mode !== "hotcorner") return inside(r, x, y);
-      const top = Math.max(r.top, 0), left = Math.max(r.left, 0);
-      const zw = Math.min(r.width, Math.max(170, Math.min(r.width * 0.3, 260)));
-      const zh = Math.min(r.height, Math.max(110, Math.min(r.height * 0.3, 180)));
-      return x >= left && x <= left + zw && y >= top && y <= top + zh && inside(r, x, y);
+      // parte visível do vídeo e a zona do canto escolhido
+      const L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, innerWidth), B = Math.min(r.bottom, innerHeight);
+      const zw = Math.min(R - L, Math.max(170, Math.min(r.width * 0.3, 260)));
+      const zh = Math.min(B - T, Math.max(110, Math.min(r.height * 0.3, 180)));
+      const inX = corner[1] === "l" ? x >= L && x <= L + zw : x <= R && x >= R - zw;
+      const inY = corner[0] === "t" ? y >= T && y <= T + zh : y <= B && y >= B - zh;
+      return inX && inY && inside(r, x, y);
     }
     const largest = () => visibleVideos().sort((a, b) => (!a.paused - !b.paused) * -1e9 + (b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight))[0] || null;
 
@@ -229,19 +244,25 @@
       if (!target || !target.isConnected) { if (!panelOpen && !menuOpen) hide(true); return; }
       const r = target.getBoundingClientRect();
       const bw = pill.offsetWidth || 130, bh = pill.offsetHeight || 32;
-      const x = Math.max(8, Math.min(innerWidth - bw - 8, Math.max(r.left, 0) + 10));
-      const y = Math.max(8, Math.min(innerHeight - bh - 8, Math.max(r.top, 0) + 10));
+      const L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, innerWidth), B = Math.min(r.bottom, innerHeight);
+      // embaixo, fica acima da barra de controles do player
+      const rawX = corner[1] === "l" ? L + 10 : R - bw - 10;
+      const rawY = corner[0] === "t" ? T + 10 : B - bh - Math.min(58, Math.max(14, r.height * 0.14));
+      const x = Math.max(8, Math.min(innerWidth - bw - 8, rawX));
+      const y = Math.max(8, Math.min(innerHeight - bh - 8, rawY));
       pill.style.left = `${x}px`; pill.style.top = `${y}px`;
-      const below = (h) => y + bh + 8 + h <= innerHeight - 8;
+      const preferBelow = corner[0] === "t";
+      const fits = (h) => (preferBelow ? y + bh + 8 + h <= innerHeight - 8 : y - h - 8 < 8);
+      const alignX = (w) => Math.max(8, Math.min(innerWidth - w - 8, corner[1] === "l" ? x : x + bw - w));
       if (panelOpen) {
         const ph = panel.offsetHeight || 300;
-        panel.style.left = `${Math.max(8, Math.min(innerWidth - 338, x))}px`;
-        panel.style.top = `${below(ph) ? y + bh + 8 : Math.max(8, y - ph - 8)}px`;
+        panel.style.left = `${alignX(330)}px`;
+        panel.style.top = `${fits(ph) ? Math.min(y + bh + 8, innerHeight - ph - 8) : Math.max(8, y - ph - 8)}px`;
       }
       if (menuOpen) {
         const mh = menu.offsetHeight || 120;
-        menu.style.left = `${Math.max(8, Math.min(innerWidth - 228, x))}px`;
-        menu.style.top = `${below(mh) ? y + bh + 6 : Math.max(8, y - mh - 6)}px`;
+        menu.style.left = `${alignX(menu.offsetWidth || 220)}px`;
+        menu.style.top = `${fits(mh) ? Math.min(y + bh + 6, innerHeight - mh - 8) : Math.max(8, y - mh - 6)}px`;
       }
     }
     function show(video) {
@@ -288,9 +309,12 @@
       e.preventDefault(); e.stopPropagation();
       if (menuOpen) { closeAll(); return; }
       panelOpen = false; panel.style.display = "none";
-      const modes = [["hotcorner", "Perto do canto superior esquerdo"], ["hover", "Ao passar o mouse no vídeo"], ["always", "Sempre visível"]];
+      const modes = [["hotcorner", "Ao chegar perto do canto"], ["hover", "Ao passar o mouse no vídeo"], ["always", "Sempre visível"]];
+      const corners = [["tl", "Superior esquerdo"], ["tr", "Superior direito"], ["bl", "Inferior esquerdo"], ["br", "Inferior direito"]];
       menu.innerHTML = `<div class="cap">QUANDO O BOTÃO APARECE</div>
         ${modes.map(([k, t]) => `<button type="button" role="menuitemradio" aria-checked="${k === mode}" class="radio ${k === mode ? "on" : ""}" data-mode="${k}"><i></i>${t}</button>`).join("")}
+        <div class="cap">CANTO DO VÍDEO</div>
+        <div class="corners">${corners.map(([k, t]) => `<button type="button" role="menuitemradio" aria-checked="${k === corner}" aria-label="Canto ${t.toLowerCase()}" title="${t}" class="cn ${k === corner ? "on" : ""}" data-corner="${k}"><span class="pos ${k}"></span>${t}</button>`).join("")}</div>
         <hr><button type="button" role="menuitem" data-m="video">Ocultar neste vídeo</button>
         <button type="button" role="menuitem" data-m="site">Ocultar em ${esc(SITE)}<small>Volta a aparecer pelo ícone do Vortex no navegador</small></button>
         <button type="button" role="menuitem" data-m="opts">Todas as opções da extensão…</button>`;
@@ -303,6 +327,12 @@
         mode = r.dataset.mode;
         try { await chrome.storage.local.set({ overlayMode: mode }); } catch { /* */ }
         closeAll(); flash("Salvo ✓"); return;
+      }
+      const cn = e.target.closest("[data-corner]");
+      if (cn) {
+        corner = cn.dataset.corner;
+        try { await chrome.storage.local.set({ overlayCorner: corner }); } catch { /* */ }
+        closeAll(); place(); flash("Salvo ✓"); return;
       }
       const b = e.target.closest("[data-m]"); if (!b) return;
       const m = b.dataset.m;

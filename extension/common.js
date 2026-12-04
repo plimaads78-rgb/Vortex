@@ -6,7 +6,8 @@ const VORTEX_DEFAULTS = {
   minSizeKB: 0,
   ignoreExts: "",
   overlay: true,
-  overlayMode: "hotcorner",    // "hotcorner" (perto do canto superior esquerdo) | "hover" | "always"
+  overlayMode: "hotcorner",    // "hotcorner" (perto do canto) | "hover" | "always"
+  overlayCorner: "tl",         // canto do vídeo: tl | tr | bl | br
   overlayHiddenSites: "",
   captureImages: false,        // imagens baixadas pelo navegador ficam com ele ("Salvar imagem como")
   filters: { video: true, audio: true, doc: true, image: false },

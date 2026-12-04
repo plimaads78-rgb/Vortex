@@ -27,7 +27,7 @@ ao Releases. O arquivo `.sha256` ao lado do instalador permite conferir a integr
 - Motor de vídeo atualizado sozinho.
 
 **No navegador**
-- Botão **Baixar** que surge no canto superior esquerdo do vídeo, com painel de qualidade e formato.
+- Botão **Baixar** que surge no canto do vídeo que você escolher, com painel de qualidade e formato.
 - Em feeds (X, Instagram, TikTok e outros), baixa sempre o vídeo do post em que você clicou.
 - "Copiar endereço da imagem" baixa a imagem na hora; "Salvar imagem como" continua no navegador.
 

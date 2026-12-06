@@ -10,7 +10,7 @@ from collections import deque
 from pathlib import Path
 
 from . import VERSION, engine_update, winapi
-from . import naming, thumbs, tor
+from . import naming, telegram, thumbs, tor
 from .log import get_logger
 from .updater import Updater
 from .config import PRIVATE
@@ -210,6 +210,13 @@ class VortexService:
     def probe(self, url: str, candidates: list | None = None, page: str = "", page_title: str = "",
               proxy: str = "") -> dict:
         url = (url or "").strip()
+        tg_ref = telegram.parse_link(url)
+        if tg_ref and telegram.service().logged():
+            info = telegram.service().info(tg_ref)
+            if not info.get("ok"):
+                return {"ok": False, "code": info.get("code", "telegram"), "error": info.get("error")}
+            return {"ok": True, "kind": "file", "telegram": True, "url": url, "title": info["filename"],
+                    "size": info["size"], "site": "Telegram", "pageTitle": info["chat"], "page": url}
         if not url.lower().startswith(("http://", "https://")):
             return {"ok": False, "code": "invalid", "error": "Informe um link começando com http:// ou https://"}
         cands = []
@@ -303,6 +310,9 @@ class VortexService:
             self.settings.set("always_best", bool(data.get("alwaysBest")))
         if data.get("ask") is not None:
             self.settings.set("ask_video_options", bool(data.get("ask")))
+        tg_res = self._add_telegram(data)
+        if tg_res is not None:
+            return tg_res
         mode = data.get("mode") if data.get("mode") in ("video", "http") else "auto"
         common = dict(kind=mode, quality=quality, container=container, category=category, save_dir=save_dir,
                       referer=str(data.get("referer") or (data.get("page") if mode == "http" else "") or ""),
@@ -326,12 +336,39 @@ class VortexService:
                                 proxy=tor.proxy_for(data, str(data.get("url") or ""), self.settings), **common)
         return {"id": item.id}
 
+    def _add_telegram(self, data: dict) -> dict | None:
+        url = str(data.get("url") or "").strip()
+        tg = telegram.service()
+        if data.get("mode") == "telegram":
+            ref = telegram.web_ref(data.get("tg") or {}) or telegram.parse_link(url)
+            if not ref:
+                return {"ok": False, "error": "Não identifiquei a mensagem do Telegram."}
+        else:
+            ref = telegram.parse_link(url)
+            if not ref or not tg.logged():
+                return None                       # sem conta conectada, links públicos seguem pelo yt-dlp
+        if not tg.logged():
+            return {"ok": False, "code": "telegram_login",
+                    "error": "Entre na sua conta do Telegram no Vortex (Configurações › Telegram)."}
+        link = telegram.ref_url(ref) if data.get("mode") == "telegram" or not url else url
+        dup = next((i for i in self.manager.items if i.kind == "telegram" and i.tg == ref and i.status != "error"), None)
+        if dup:
+            return {"ok": True, "id": dup.id, "duplicate": True}
+        meta = dict(data.get("meta") or {})
+        meta["tg"] = ref
+        meta.setdefault("page_url", str(data.get("page") or link))
+        item = self.manager.add(link, filename=str(data.get("filename") or ""), kind="telegram", meta=meta,
+                                category=str(data.get("category") or ""), save_dir=str(data.get("folder") or ""),
+                                start_now=data.get("startNow", True) is not False,
+                                scheduled_at=float(data.get("scheduledAt") or 0))
+        return {"ok": True, "id": item.id}
+
     # ------------------------------------------------------------ ponte do navegador
     def bridge_add(self, data: dict) -> dict:
         remember_cookies(data.get("cookieJar"))
         self._mark_seen(str(data.get("url") or ""))
         res = self.add(data, from_browser=True)
-        if not data.get("silent"):
+        if not data.get("silent") and (res.get("id") or res.get("ids")) and not res.get("duplicate"):
             self.push("browser_added", {"name": data.get("filename") or data.get("meta", {}).get("title")
                                         or name_from_url(str(data.get("url")))})
             if not self.ui_focused:
@@ -476,7 +513,7 @@ class VortexService:
             return
         ext = file_ext(name_from_url(text))
         known = {e for exts in self.settings.get("categories").values() for e in exts}
-        video = is_supported(text)
+        video = is_supported(text) or bool(telegram.parse_link(text) and telegram.service().logged())
         if video or (ext in known and ext not in ("html", "htm")):
             self._offered[text] = now
             data = {"url": text, "site": host_of(text), "video": video}

@@ -38,6 +38,7 @@ class DownloadItem:
         "completed_at": 0.0, "scheduled_at": 0.0, "video_quality": "", "container": "", "last_modified": 0.0,
         "thumbnail": "", "site": "", "uploader": "", "duration": 0, "video_id": "", "refresh_pending": False,
         "page_title": "", "started_at": 0.0, "convert": "", "thumb_local": False, "proxy": "",
+        "tg": None,   # mensagem do Telegram: {"username"|"channel"|"chat"|"user"|..., "msg": id}
     }
 
     def __init__(self, **kw):

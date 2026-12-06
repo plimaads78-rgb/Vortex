@@ -37,7 +37,7 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.1.2", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.2.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },
@@ -54,6 +54,13 @@
       for (const l of t.split("\n")) { if (l.startsWith("## ")) { const [v, d] = l.slice(3).split("—"); cur = { version: v.trim(), date: (d || "").trim(), notes: "" }; out.push(cur); } else if (cur) cur.notes += l + "\n"; }
       return out; }),
     update_check: () => ok({ ok: true, newer: false, latest: "1.0.0" }), open_releases: () => ok(true),
+    telegram_status: () => ok(window.__tg || (window.__tg = { available: true, configured: false, logged: false, me: {}, apiId: "", appsUrl: "https://my.telegram.org/apps", login: {} })),
+    telegram_credentials: (id, h) => { window.__tg.configured = true; window.__tg.apiId = id; return ok({ ok: true }); },
+    telegram_login_qr: () => { window.__tg.login = { state: "qr", qr: "" }; return ok({ ok: true }); },
+    telegram_login_phone: () => { window.__tg.login = { state: "code" }; return ok({ ok: true }); },
+    telegram_login_code: () => { window.__tg.login = {}; window.__tg.logged = true; window.__tg.me = { name: "Conta de teste", username: "teste" }; return ok({ ok: true }); },
+    telegram_login_password: () => ok({ ok: true }), telegram_login_cancel: () => { window.__tg.login = {}; return ok({ ok: true }); },
+    telegram_logout: () => { window.__tg.logged = false; return ok({ ok: true }); }, telegram_open_apps: () => ok(true),
     browsers_pick_tor: () => ok({ ok: false }), open_path: () => ok(true),
     settings_get: () => ok(JSON.parse(JSON.stringify(settings))),
     settings_save: (v) => { Object.assign(settings, v); return ok(true); },

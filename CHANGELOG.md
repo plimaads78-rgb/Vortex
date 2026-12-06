@@ -1,5 +1,20 @@
 # Registro de mudanças
 
+## 1.2.0 — não publicada
+
+**Telegram**
+- Conecte a sua conta do Telegram ao Vortex (Configurações › Telegram), por QR code ou por telefone com código.
+  Contas com verificação em duas etapas também funcionam.
+- No Telegram Web (versões K e A), um botão **Baixar** aparece sobre a mídia de cada mensagem: vídeos, fotos, álbuns,
+  áudios e arquivos. O botão respeita o canto e o modo escolhidos nas opções da extensão.
+- Links de mensagens (`t.me/canal/123` e `t.me/c/…` de grupos de que você participa) são baixados ao colar no Vortex.
+  O "Copiar link" de uma mensagem também oferece o download.
+- Os downloads usam várias partes em paralelo, pausam e retomam, e vão para a pasta Telegram com o nome original do
+  arquivo ou com "Chat - legenda".
+- A chave do aplicativo (api_id e api_hash) é a sua, criada em my.telegram.org. A chave e a sessão ficam neste
+  computador, protegidas pelo Windows. "Sair da conta" encerra a sessão também no Telegram.
+- Chats em que o dono restringiu salvar o conteúdo não são baixados.
+
 ## 1.1.2 — 04/12/2026
 
 - Escolha o canto do vídeo onde o botão **Baixar** fica: superior esquerdo (padrão), superior direito, inferior

@@ -186,6 +186,8 @@ class DownloadManager:
                 item.title = nicer
         item.convert = "gif" if convert == "gif" else ""
         item.proxy = proxy
+        if kind == "telegram":
+            item.tg = dict(meta.get("tg") or {}) or None
         if item.convert and kind == "video" and not quality:
             quality = {"leve": "480", "equilibrada": "720"}.get(str(self.settings.get("gif_quality")), "1080")
             container = "mp4"
@@ -200,6 +202,9 @@ class DownloadManager:
                 item.container = last.get("video_container") or "mp4"
             item.dest_category = category or choice["category"]
             item.category = item.dest_category or ("Músicas" if item.video_quality == "audio" else "Vídeos")
+        elif kind == "telegram":
+            item.dest_category = category or "Telegram"
+            item.category = category_for(item.title or guess, self.settings.get("categories")) if item.title else "Vídeos"
         else:
             prof = self.profile_for(url) or self.profile_for(item.page_url)
             item.dest_category = category or (prof.get("category") if prof else "")
@@ -371,6 +376,9 @@ class DownloadManager:
             tor.check(item.proxy)
             if item.kind == "video":
                 engine = VideoDownloader(item, self.settings, stop, self._video_rate)
+            elif item.kind == "telegram":
+                from .telegram import TelegramDownloader
+                engine = TelegramDownloader(item, self.settings, self.bucket, stop)
             else:
                 engine = HttpDownloader(item, self.settings, self.bucket, stop)
             path = engine.run()

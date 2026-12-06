@@ -31,6 +31,11 @@ ao Releases. O arquivo `.sha256` ao lado do instalador permite conferir a integr
 - Em feeds (X, Instagram, TikTok e outros), baixa sempre o vídeo do post em que você clicou.
 - "Copiar endereço da imagem" baixa a imagem na hora; "Salvar imagem como" continua no navegador.
 
+**Telegram**
+- Sua conta do Telegram dentro do Vortex (QR code ou telefone), com chave de aplicativo própria (my.telegram.org).
+- Botão **Baixar** sobre as mídias das mensagens no Telegram Web e links `t.me` colados no Vortex.
+- Downloads em partes paralelas com retomada; sessão guardada só no computador, protegida pelo Windows.
+
 **Interface**
 - Lista com colunas ou grade de miniaturas, player e modo cinema, prévia ao passar o mouse.
 - `Ctrl+K` busca e comandos, `Ctrl+V` cola um link, arrastar links para a janela.

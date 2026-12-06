@@ -1143,10 +1143,79 @@ function openPalette() {
 
 /* ------------------------------------------------------------ configurações */
 const QOPTS = [["best", "Melhor disponível"], ["1080", "Até 1080p"], ["720", "Até 720p"], ["480", "Até 480p"], ["audio", "Somente áudio"]];
+/* ---------------------------------------------------------- Telegram (Configurações › Telegram) */
+function tgPane(el) {
+  let timer = 0, closed = false, st = null;
+  const TG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>';
+  const poll = (ms = 1200) => { clearTimeout(timer); if (!closed) timer = setTimeout(load, ms); };
+  async function load() {
+    st = await call("telegram_status");
+    if (closed || !st) return;
+    draw();
+    const lg = st.login || {};
+    if (!st.logged && (lg.state === "qr" || lg.state === "code" || lg.state === "password")) poll(lg.state === "qr" ? 1500 : 4000);
+  }
+  function draw() {
+    const lg = st.login || {};
+    if (!st.available) { el.innerHTML = `<div class="notice warn"><strong>Componente do Telegram ausente</strong>Reinstale o Vortex para usar a integração.</div>`; return; }
+    const how = `<div class="tg-how"><b>Como baixar</b><span>No Telegram Web, passe o mouse sobre a mídia de uma mensagem e clique em <b>Baixar</b>. Ou use “Copiar link” na mensagem e cole no Vortex (Ctrl+V).</span><span class="dim">Chats em que o dono restringiu salvar o conteúdo não são baixados.</span></div>`;
+    if (st.logged) {
+      const me = st.me || {};
+      el.innerHTML = `<div class="tg-card on">${TG}<div><b>Conectado como ${esc(me.name || "sua conta")}</b><span>${me.username ? "@" + esc(me.username) : me.phone ? "telefone final " + esc(me.phone) : ""}</span></div><button class="btn sm ghost" data-tg="logout">Sair da conta</button></div>${how}
+        <div class="dim" style="font-size:12px">A sessão fica guardada só neste computador, protegida pelo Windows. “Sair da conta” encerra a sessão também no Telegram.</div>`;
+      return;
+    }
+    const keyForm = `<div class="tg-steps"><div class="tg-step"><i>1</i><div><b>Crie a sua chave de aplicativo</b><span>Em my.telegram.org, entre com o seu número, abra “API development tools” e crie um app (nome e descrição livres, plataforma Desktop).</span><button class="btn sm" data-tg="apps">Abrir my.telegram.org</button></div></div>
+      <div class="tg-step"><i>2</i><div><b>Cole o api_id e o api_hash</b><div class="row2"><input class="input" id="tg-id" inputmode="numeric" placeholder="api_id (número)" value="${esc(st.apiId || "")}" aria-label="api_id"><input class="input" id="tg-hash" placeholder="api_hash (32 caracteres)" ${st.configured ? 'value="••••••••••••••••"' : ""} aria-label="api_hash"></div><button class="btn sm ${st.configured ? "" : "primary"}" data-tg="save-key">${st.configured ? "Trocar chave" : "Salvar chave"}</button></div></div>
+      <div class="tg-step ${st.configured ? "" : "off"}"><i>3</i><div><b>Entre na sua conta</b>${loginArea(lg)}</div></div></div>`;
+    el.innerHTML = `<div class="tg-card">${TG}<div><b>Telegram não conectado</b><span>Entre uma vez para baixar vídeos, fotos, áudios e arquivos do Telegram com o Vortex.</span></div></div>${keyForm}${how}`;
+  }
+  function loginArea(lg) {
+    if (!st.configured) return `<span>Primeiro salve a chave acima.</span>`;
+    const err = lg.error ? `<div class="notice warn" style="margin-top:8px">${esc(lg.error)}</div>` : "";
+    if (lg.state === "qr") return `<div class="tg-qr"><img src="${lg.qr || ""}" alt="QR code de login do Telegram" width="180" height="180"><span>No celular: <b>Telegram › Configurações › Dispositivos › Conectar dispositivo</b> e aponte para o código. Ele se renova sozinho.</span></div><button class="btn sm ghost" data-tg="cancel">Cancelar</button>${err}`;
+    if (lg.state === "code") return `<span>Digite o código que o Telegram enviou (no app ou por SMS).</span><div class="tg-inline"><input class="input" id="tg-code" inputmode="numeric" autocomplete="one-time-code" placeholder="Código" aria-label="Código"><button class="btn sm primary" data-tg="code">Confirmar</button></div><button class="btn sm ghost" data-tg="cancel">Cancelar</button>${err}`;
+    if (lg.state === "password") return `<span>Sua conta tem verificação em duas etapas. Digite a senha${lg.hint ? ` (dica: ${esc(lg.hint)})` : ""}.</span><div class="tg-inline"><input class="input" id="tg-pass" type="password" autocomplete="current-password" placeholder="Senha" aria-label="Senha da verificação em duas etapas"><button class="btn sm primary" data-tg="pass">Entrar</button></div><button class="btn sm ghost" data-tg="cancel">Cancelar</button>${err}`;
+    return `<div class="acts-row"><button class="btn sm primary" data-tg="qr">Entrar com QR code</button><button class="btn sm" data-tg="phone">Entrar com telefone</button></div>
+      <div class="tg-inline" id="tg-phone-row" hidden><input class="input" id="tg-phone" inputmode="tel" placeholder="+55 63 99999-0000" aria-label="Telefone com DDI e DDD"><button class="btn sm primary" data-tg="send-code">Enviar código</button></div>${err}`;
+  }
+  el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-tg]"); if (!b) return;
+    const a = b.dataset.tg; let r = null;
+    const busy = (on) => { b.disabled = on; };
+    if (a === "apps") { call("telegram_open_apps"); return; }
+    if (a === "phone") { $("#tg-phone-row", el).hidden = false; $("#tg-phone", el).focus(); return; }
+    busy(true);
+    if (a === "save-key") {
+      const hash = $("#tg-hash", el).value.trim();
+      if (st.configured && /^•+$/.test(hash)) { busy(false); return toast({ kind: "err", title: "Cole o novo api_hash para trocar a chave" }); }
+      r = await call("telegram_credentials", $("#tg-id", el).value, hash);
+      if (r && r.ok) toast({ title: "Chave do Telegram salva" });
+    }
+    if (a === "qr") r = await call("telegram_login_qr");
+    if (a === "send-code") r = await call("telegram_login_phone", $("#tg-phone", el).value);
+    if (a === "code") r = await call("telegram_login_code", $("#tg-code", el).value);
+    if (a === "pass") r = await call("telegram_login_password", $("#tg-pass", el).value);
+    if (a === "cancel") r = await call("telegram_login_cancel");
+    if (a === "logout") { r = await call("telegram_logout"); toast({ title: "Você saiu da conta do Telegram" }); }
+    busy(false);
+    if (r && r.ok === false) toast({ kind: "err", title: "Telegram", text: r.error || "Não deu certo." });
+    await load();
+    if (st && st.logged && ["code", "pass", "qr"].includes(a)) toast({ title: "Telegram conectado", text: st.me && st.me.name });
+  });
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const map = { "tg-phone": "send-code", "tg-code": "code", "tg-pass": "pass" };
+    const a = map[e.target.id]; if (a) { e.preventDefault(); $(`[data-tg="${a}"]`, el)?.click(); }
+  });
+  load();
+  return () => { closed = true; clearTimeout(timer); };
+}
+
 async function openSettings(tab = "geral") {
   const s = await call("settings_get"); if (!s) return;
   const info = (await call("info")) || S.info;
-  const TABS = [["geral", "Geral"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
+  const TABS = [["geral", "Geral"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["telegram", "Telegram"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
   const sw = (key, title, desc = "") => `<label class="switch"><span class="txt"><b>${title}</b>${desc ? `<span>${desc}</span>` : ""}</span><input type="checkbox" data-k="${key}" ${s[key] ? "checked" : ""}></label>`;
   const sel = (key, opts, val) => `<select class="input" data-k="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const cats = Object.entries(s.categories || {});
@@ -1201,6 +1270,7 @@ async function openSettings(tab = "geral") {
       <div class="row2"><div class="field"><label>Porta local</label><input class="input mono" type="number" data-k="server_port" value="${s.server_port}"></div>
       <div class="field"><label>Token de conexão</label><div class="with-btn"><input class="input mono" readonly value="${esc(s.token)}" id="tok"><button class="btn" data-x="copy-token">Copiar</button></div></div></div>
       <div class="dim" style="font-size:12px">A comunicação acontece apenas neste computador. Mudança de porta vale ao reabrir o Vortex.</div>`,
+    telegram: `<div id="tg-pane" class="tg-pane"><div class="skel" style="width:60%"></div></div>`,
     agenda: `<div>${sw("schedule_enabled", "Baixar a fila somente em um horário", "Fora da janela, os downloads da fila esperam. Os iniciados por você ou agendados com data exata não esperam.")}</div>
       <div class="row2"><div class="field"><label>Começar às</label><input class="input mono" type="time" data-k="schedule_start" value="${esc(s.schedule_start)}"></div>
       <div class="field"><label>Parar às</label><input class="input mono" type="time" data-k="schedule_stop" value="${esc(s.schedule_stop)}"></div></div>
@@ -1236,6 +1306,8 @@ async function openSettings(tab = "geral") {
     <div class="modal-body">${TABS.map(([k]) => `<div class="pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${panes[k]}</div>`).join("")}</div>
     <div class="modal-foot"><span class="dim" style="font-size:12px">Arraste pelo título · redimensione pelo canto</span><span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" data-x="save">Salvar</button></div>`, { cls: "wide settings", floating: "settings" });
   m.el.addEventListener("input", (e) => { const k = e.target.dataset.k; const out = k && $(`[data-out="${k}"]`, m.el); if (out) out.textContent = `${num(+e.target.value)} s`; });
+  const stopTg = tgPane($("#tg-pane", m.el));
+  const prevClose = m.close; m.close = () => { stopTg(); prevClose(); };
   m.el.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-tab]"); if (t) { $$("[data-tab]", m.el).forEach((b) => b.setAttribute("aria-selected", b === t)); $$("[data-pane]", m.el).forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.tab)); return; }
     const d = e.target.closest("[data-day]"); if (d) { d.setAttribute("aria-pressed", d.getAttribute("aria-pressed") !== "true"); return; }

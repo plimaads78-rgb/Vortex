@@ -105,6 +105,7 @@
   send({ type: "config" }).then((c) => {
     cfg = c || {};
     if (cfg.overlay === false || hiddenHere(cfg)) return;
+    if (/(^|\.)web\.telegram\.org$/.test(SITE)) { if (IS_TOP) initTelegram(); return; }   // Telegram Web: botão por mensagem
     // Só monta o botão quando há vídeo neste frame (anúncios e frames vazios não pagam nada).
     const videos = document.getElementsByTagName("video");
     if (videos.length) return init();
@@ -117,6 +118,104 @@
     document.addEventListener("loadedmetadata", wake, true);
     let tries = 0; const poll = setInterval(() => { if (videos.length) wake(); else if (++tries > 20) clearInterval(poll); }, 1500);
   });
+
+  /* ---------------------------------------------------------- Telegram Web (versões K e A)
+     O botão aparece sobre a mídia da mensagem (vídeo, foto, áudio, arquivo) e manda ao Vortex o chat e o número da
+     mensagem; o Vortex baixa pela sua conta do Telegram (Configurações › Telegram). */
+  function initTelegram() {
+    const client = location.pathname.startsWith("/a") ? "a" : "k";
+    const hostEl = document.createElement("vortex-overlay");
+    hostEl.style.cssText = "all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+    const root = hostEl.attachShadow({ mode: "closed" });
+    root.innerHTML = `<style>
+      * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+      .pill { position: fixed; display: none; align-items: center; height: 30px; padding: 0 3px; border-radius: 15px; pointer-events: auto;
+        border: 1px solid rgba(255,255,255,.22); background: rgba(10,10,12,.72); backdrop-filter: blur(14px); color: #fff; box-shadow: 0 8px 22px rgba(0,0,0,.35); }
+      .pill:hover { border-color: rgba(255,77,90,.6); }
+      .pill button { all: unset; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; height: 24px; border-radius: 12px; color: #fff; }
+      .pill .go { padding: 0 10px 0 8px; font: 700 12px "Segoe UI", system-ui, sans-serif; }
+      .pill .x { width: 24px; justify-content: center; color: #cfcfd4; }
+      .pill button:hover { background: rgba(255,255,255,.1); }
+      .note { position: fixed; display: none; max-width: 300px; padding: 11px 13px; border-radius: 12px; pointer-events: auto;
+        background: rgba(16,16,20,.94); border: 1px solid rgba(245,165,36,.35); color: #ffd28a; font: 600 12px/1.45 "Segoe UI", system-ui, sans-serif; box-shadow: 0 14px 34px rgba(0,0,0,.45); }
+    </style><div class="pill"><button class="go" type="button" aria-label="Baixar esta mídia com o Vortex">${STAR}<span class="lbl">Baixar</span></button><button class="x" type="button" aria-label="Ocultar o botão nesta mensagem">${X}</button></div><div class="note" role="status"></div>`;
+    document.documentElement.append(hostEl);
+    const pill = root.querySelector(".pill"), lbl = root.querySelector(".lbl"), note = root.querySelector(".note");
+    let cur = null, overUi = false, hideT = 0, last = 0;
+    const hidden = new Set();
+    const corner = () => (["tl", "tr", "bl", "br"].includes(cfg.overlayCorner) ? cfg.overlayCorner : "tl");
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === "local") for (const k of Object.keys(ch)) cfg[k] = ch[k].newValue; });
+
+    const peerFromHash = () => location.hash.replace(/^#/, "").split("?")[0].split("/")[0].split("_")[0];
+    function messageAt(target) {
+      if (!(target instanceof Element)) return null;
+      if (client === "k") {
+        const bubble = target.closest(".bubble[data-mid]");
+        if (!bubble || bubble.classList.contains("sticker") || bubble.classList.contains("emoji-big")) return null;
+        const item = target.closest(".album-item[data-mid], .document-container[data-mid]");
+        const media = item || bubble.querySelector(".media-container, .media-photo, .media-video, .document-container, .document, .audio, audio-element, video");
+        if (!media) return null;
+        const mid = Number((item || bubble).dataset.mid);
+        if (!Number.isFinite(mid)) return null;
+        const server = mid >= 4294967296 ? mid - 4294967296 : Math.floor(mid);   // número real da mensagem
+        return { key: `k:${bubble.dataset.peerId}:${server}`, media, ref: { client, peer: bubble.dataset.peerId || peerFromHash(), msg: server, ts: Number(bubble.dataset.timestamp || 0) } };
+      }
+      const msgEl = target.closest(".Message[data-message-id], [id^='message-'][data-message-id]");
+      if (!msgEl) return null;
+      let id = Number(msgEl.dataset.messageId);
+      const albumItem = target.closest("[id^='album-media-message-']");
+      if (albumItem) { const m = /^album-media-message-(\d+)/.exec(albumItem.id); if (m) id = Number(m[1]); }
+      if (!Number.isInteger(id) || id <= 0) return null;
+      const media = albumItem || msgEl.querySelector(".media-inner, .Photo, .Video, .File, .Audio, .document, video, .full-media");
+      if (!media) return null;
+      return { key: `a:${peerFromHash()}:${id}`, media, ref: { client, peer: peerFromHash(), msg: id } };
+    }
+    function place() {
+      if (!cur) return;
+      const r = cur.media.getBoundingClientRect();
+      if (r.width < 24 || r.bottom < 0 || r.top > innerHeight) return hide(true);
+      const bw = pill.offsetWidth || 110, bh = pill.offsetHeight || 30, c = corner();
+      const x = c[1] === "l" ? r.left + 8 : r.right - bw - 8;
+      const y = c[0] === "t" ? r.top + 8 : r.bottom - bh - 8;
+      pill.style.left = `${Math.max(6, Math.min(innerWidth - bw - 6, x))}px`;
+      pill.style.top = `${Math.max(6, Math.min(innerHeight - bh - 6, y))}px`;
+    }
+    function show(m) { clearTimeout(hideT); if (!cur || cur.key !== m.key) { cur = m; lbl.textContent = "Baixar"; note.style.display = "none"; } pill.style.display = "flex"; place(); }
+    function hide(now) { clearTimeout(hideT); const go = () => { if (overUi) return; pill.style.display = "none"; note.style.display = "none"; cur = null; }; if (now) { overUi = false; go(); } else hideT = setTimeout(go, 500); }
+    const inZone = (m, x, y) => {
+      const r = m.media.getBoundingClientRect();
+      if (cfg.overlayMode !== "hotcorner" && cfg.overlayMode) return true;   // "ao passar o mouse" e "sempre": a mídia inteira
+      const zw = Math.min(r.width, Math.max(140, r.width * 0.35)), zh = Math.min(r.height, Math.max(80, r.height * 0.35)), c = corner();
+      return (c[1] === "l" ? x <= r.left + zw : x >= r.right - zw) && (c[0] === "t" ? y <= r.top + zh : y >= r.bottom - zh);
+    };
+    document.addEventListener("mousemove", (e) => {
+      const now = Date.now(); if (now - last < 70) return; last = now;
+      if (e.composedPath().includes(hostEl)) return;
+      const m = messageAt(e.target);
+      if (m && !hidden.has(m.key) && inZone(m, e.clientX, e.clientY)) show(m); else if (!overUi) hide();
+    }, true);
+    window.addEventListener("scroll", () => place(), true);
+    window.addEventListener("resize", () => place());
+    for (const el of [pill, note]) { el.addEventListener("mouseenter", () => (overUi = true)); el.addEventListener("mouseleave", () => { overUi = false; hide(); }); }
+    root.querySelector(".x").addEventListener("click", (e) => { e.stopPropagation(); if (cur) hidden.add(cur.key); hide(true); });
+    function showNote(text) {
+      const r = pill.getBoundingClientRect();
+      note.textContent = text; note.style.display = "block";
+      note.style.left = `${Math.max(6, Math.min(innerWidth - 306, r.left))}px`;
+      note.style.top = `${r.bottom + 8 + 120 > innerHeight ? Math.max(6, r.top - note.offsetHeight - 8) : r.bottom + 8}px`;
+    }
+    root.querySelector(".go").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!cur) return;
+      const mine = cur;
+      lbl.textContent = "Enviando…";
+      const res = await send({ type: "add", payload: { mode: "telegram", url: location.href, page: location.href, tg: mine.ref, meta: { page_title: document.title } } });
+      if (cur !== mine) return;
+      if (res && res.ok !== false && !res.error) { lbl.textContent = res.duplicate ? "Já está na lista" : "Enviado ✓"; setTimeout(() => { if (cur === mine) lbl.textContent = "Baixar"; }, 2400); return; }
+      lbl.textContent = "Baixar";
+      showNote(res && res.error ? res.error : res && res.code === "offline" ? "O Vortex está fechado. Abra-o e tente de novo." : "O Vortex não respondeu.");
+    });
+  }
 
   function init() {
     const hostEl = document.createElement("vortex-overlay");

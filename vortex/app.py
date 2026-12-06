@@ -123,6 +123,7 @@ def selftest() -> int:
     run("extension_folder", lambda: str(_extension_dir()))
     run("sparse_file", _sparse_check)
     run("naming", lambda: _naming_check())
+    run("telegram", _telegram_check)
     run("below_normal_priority", lambda: __import__("vortex.winapi", fromlist=["x"]).lower_priority())
     if "--network" in sys.argv:
         run("update_check", lambda: __import__("vortex.updater", fromlist=["x"]).Updater(_NoSettings()).check())
@@ -256,6 +257,28 @@ def _sparse_check():
             os.remove(path)
         except OSError:
             pass
+
+
+def _telegram_check():
+    """Componentes da integração com o Telegram presentes no programa instalado."""
+    import telethon
+    from . import secure, telegram
+    cases = {"https://t.me/canal_teste/123": {"username": "canal_teste", "msg": 123},
+             "https://t.me/c/1234567890/45": {"channel": 1234567890, "msg": 45},
+             "https://t.me/canal_teste/7/89": {"username": "canal_teste", "msg": 89},
+             "https://t.me/joinchat/abc": None}
+    for url, want in cases.items():
+        got = telegram.parse_link(url)
+        if got != want:
+            raise AssertionError(f"{url}: {got}")
+    if telegram.web_ref({"client": "k", "peer": "-1234567890", "msg": 5}) != {"msg": 5, "channel_or_chat": 1234567890}:
+        raise AssertionError("referência do Telegram Web K")
+    if not telegram._qr_data_uri("tg://login?token=teste").startswith("data:image/svg+xml"):
+        raise AssertionError("QR code")
+    if secure.unprotect(secure.protect(b"vortex")) != b"vortex":
+        raise AssertionError("DPAPI")
+    import importlib.util
+    return {"telethon": telethon.__version__, "cryptg": importlib.util.find_spec("cryptg") is not None}
 
 
 def _naming_check():

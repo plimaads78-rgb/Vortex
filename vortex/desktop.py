@@ -311,6 +311,44 @@ class Api:
         from .service import changelog_all
         return changelog_all()
 
+    # Telegram (conta do usuário dentro do Vortex)
+    def telegram_status(self):
+        from . import telegram
+        return telegram.service().status()
+
+    def telegram_credentials(self, api_id="", api_hash=""):
+        from . import telegram
+        return telegram.service().set_credentials(api_id, api_hash)
+
+    def telegram_login_qr(self):
+        from . import telegram
+        return telegram.service().login_qr()
+
+    def telegram_login_phone(self, phone=""):
+        from . import telegram
+        return telegram.service().login_phone(phone)
+
+    def telegram_login_code(self, code=""):
+        from . import telegram
+        return telegram.service().login_code(code)
+
+    def telegram_login_password(self, password=""):
+        from . import telegram
+        return telegram.service().login_password(password)
+
+    def telegram_login_cancel(self):
+        from . import telegram
+        return telegram.service().login_cancel()
+
+    def telegram_logout(self):
+        from . import telegram
+        return telegram.service().logout()
+
+    def telegram_open_apps(self):
+        from . import telegram
+        webbrowser.open(telegram.APPS_URL)
+        return True
+
     def open_releases(self):
         webbrowser.open("https://github.com/plimaads78-rgb/Vortex/releases/latest")
         return True

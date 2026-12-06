@@ -1,8 +1,11 @@
 name: Gerar e testar o instalador do Windows
 
+# Cada envio compila e testa num Windows real. Publicar uma versão só acontece com uma tag vX.Y.Z,
+# criada quando o dono do projeto mandar publicar.
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +29,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+          pip install cryptg || echo "cryptg indisponível: o Telegram usa a criptografia em Python (mais lenta)"
 
       - name: Ler versão e registrar o motor de vídeo embutido
         id: ver
@@ -76,6 +80,9 @@ jobs:
           --hidden-import clr
           --hidden-import socks
           --hidden-import urllib3.contrib.socks
+          --collect-submodules telethon
+          --hidden-import cryptg
+          --collect-all segno
           run.py
 
       - name: Montar pasta do programa
@@ -270,8 +277,14 @@ jobs:
           name: Vortex-Setup-${{ steps.ver.outputs.version }}
           path: Output/*.exe
 
+      - name: Conferir a tag com a versão do programa
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_name }}" -ne "v${{ steps.ver.outputs.version }}") { throw "A tag ${{ github.ref_name }} não confere com a versão ${{ steps.ver.outputs.version }} do programa" }
+
       - name: Remover Releases que não pertencem ao histórico atual
-        if: github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -293,7 +306,7 @@ jobs:
           exit 0
 
       - name: Publicar em Releases
-        if: github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |

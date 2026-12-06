@@ -1,6 +1,6 @@
 # Registro de mudanças
 
-## 1.2.0 — não publicada
+## 1.2.0 — 06/12/2026
 
 **Telegram**
 - Conecte a sua conta do Telegram ao Vortex (Configurações › Telegram), por QR code ou por telefone com código.

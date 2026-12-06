@@ -1,5 +1,10 @@
 # Registro de mudanças
 
+## 1.2.1 — 06/12/2026
+
+- Depois de uma atualização, a janela do Vortex podia continuar mostrando a tela da versão anterior por algumas horas
+  (na 1.2.0, a aba Telegram não aparecia em Configurações). Agora a tela é sempre a da versão instalada.
+
 ## 1.2.0 — 06/12/2026
 
 **Telegram**

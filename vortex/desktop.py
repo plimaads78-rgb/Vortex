@@ -416,7 +416,10 @@ class DesktopApp:
         self._start_tray()
         if "--uitest" in sys.argv:
             threading.Thread(target=self._uitest, daemon=True).start()
-        webview.start(debug=debug, private_mode=False, storage_path=str(_storage_dir()))
+        storage = _storage_dir()
+        _purge_stale_ui_cache(storage)
+        _serve_ui_without_cache()
+        webview.start(debug=debug, private_mode=False, storage_path=str(storage))
 
     @staticmethod
     def _mini_position():
@@ -643,6 +646,9 @@ class DesktopApp:
             w = self.main
             js = w.evaluate_js
             report["checks"]["api_ready"] = js("!!(window.pywebview && window.pywebview.api && window.pywebview.api.state)")
+            from . import VERSION
+            report["checks"]["ui_build"] = js("window.VORTEX_UI_BUILD || ''")
+            report["checks"]["ui_is_current"] = report["checks"]["ui_build"] == VERSION
             report["checks"]["setup_modal"] = js("!!document.querySelector('.overlay .steps')")
             js("document.querySelector('.overlay') && document.querySelector('.overlay').remove()")
             real = os.environ.get("VORTEX_UITEST_URL", "")
@@ -700,7 +706,8 @@ class DesktopApp:
             report["checks"]["mini_hidden"] = not winapi.is_visible(self._hwnd_of("mini"))
             report["checks"]["responds_end"] = winapi.window_responds(self._hwnd, 3000)
             report["checks"]["sparse_logged"] = "esparso=True" in text
-            report["ok"] = (bool(report["checks"]["api_ready"]) and report["checks"]["rows_rendered"] >= 2
+            report["ok"] = (bool(report["checks"]["api_ready"]) and report["checks"]["ui_is_current"]
+                            and report["checks"]["rows_rendered"] >= 2
                             and report["checks"]["unchanged_list_not_resent"] and report["checks"]["ui_hangs"] == 0
                             and report["checks"]["list_columns"] >= 3 and report["checks"]["toast"] == "Teste do aviso.mp4"
                             and report["checks"]["toast_action"] == "Baixar" and report["checks"]["clipboard_offers"] == 2
@@ -778,3 +785,54 @@ def _storage_dir() -> Path:
     d = app_data_dir() / "webview"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+# A interface é servida pelo pywebview em http://127.0.0.1:42001 (porta fixa, perfil persistente). O cabeçalho
+# "no-store" que ele define se perde no bottle.static_file, e o WebView2 guardava app.js/app.css por horas: depois de
+# uma atualização, a janela podia mostrar a tela da versão anterior.
+def _serve_ui_without_cache() -> None:
+    try:
+        import bottle
+    except ImportError:
+        return
+    original = bottle.static_file
+    if getattr(original, "_vortex_no_store", False):
+        return
+
+    def static_file(*args, **kwargs):
+        resp = original(*args, **kwargs)
+        try:
+            resp.set_header("Cache-Control", "no-store")
+        except Exception:  # noqa: BLE001
+            pass
+        return resp
+
+    static_file._vortex_no_store = True
+    bottle.static_file = static_file
+
+
+def _purge_stale_ui_cache(storage: Path) -> None:
+    """Na primeira abertura de cada versão, apaga só o cache HTTP do WebView2 (os dados do perfil ficam)."""
+    import shutil
+    from . import VERSION
+    stamp = storage / "ui-version"
+    try:
+        if stamp.read_text(encoding="utf-8").strip() == VERSION:
+            return
+    except OSError:
+        pass
+    profile = storage / "EBWebView" / "Default"
+    caches = [profile / "Cache", profile / "Code Cache", profile / "GPUCache"]
+    for _ in range(10):   # o WebView2 da versão anterior pode levar um instante para fechar
+        for c in caches:
+            shutil.rmtree(c, ignore_errors=True)
+        if not any(c.exists() for c in caches):
+            break
+        time.sleep(0.5)
+    else:
+        logger.warning("cache da interface não pôde ser limpo agora; nova tentativa na próxima abertura")
+        return
+    try:
+        stamp.write_text(VERSION, encoding="utf-8")
+    except OSError:
+        pass

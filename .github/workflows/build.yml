@@ -40,6 +40,10 @@ jobs:
           "YTDLP_BUNDLED = `"$y`"" | Out-File vortex\_build_info.py -Encoding utf8
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Vortex $v · yt-dlp $y"
+          # carimba a versão na interface: o autoteste confere que a janela não está usando a tela de uma versão anterior
+          $js = [IO.File]::ReadAllText("$PWD\vortex\ui\app.js")
+          if (-not $js.Contains('window.VORTEX_UI_BUILD = "dev";')) { throw "Marcador de versão da interface não encontrado" }
+          [IO.File]::WriteAllText("$PWD\vortex\ui\app.js", $js.Replace('window.VORTEX_UI_BUILD = "dev";', "window.VORTEX_UI_BUILD = `"$v`";"), [Text.UTF8Encoding]::new($false))
 
       - name: Decidir se esta compilação publica
         id: pub
@@ -140,6 +144,15 @@ jobs:
           if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A51-6D2B-4E8A-9C11-5B7E2D4A9F10}_is1')) { throw "A versão anterior não instalou" }
           "PREV=1" >> $env:GITHUB_ENV
           Write-Host "Versão anterior instalada em $env:LOCALAPPDATA\Programs\Vortex"
+          # abre a versão anterior uma vez, como o usuário faria: a janela dela guarda a interface no perfil do WebView2,
+          # e o Teste 3 confere que a versão nova não mostra essa tela antiga
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Vortex\Vortex.exe" -PassThru
+          Start-Sleep -Seconds 20
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $cache = "$env:APPDATA\VortexDownloader\webview\EBWebView\Default\Cache"
+          Write-Host "Cache da janela da versão anterior: $(Test-Path $cache)"
 
       # O caso mais difícil: a anterior estava "só para este usuário" e a nova vai "para todos".
       - name: "Teste 1: instalar a nova (por cima da anterior, se houver: deve removê-la e manter os dados)"

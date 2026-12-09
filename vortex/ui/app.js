@@ -30,6 +30,7 @@ const S = {
   api: null, items: [], byId: new Map(), stats: {}, lastEvent: 0, filter: "all", groupBy: "date", search: "",
   selected: null, info: { categories: [] }, settings: {}, limit: {}, engine: {}, game: false, schedule: {},
   folder: "", paired: false, rows: new Map(), groups: new Map(), heroKey: "", drawerKey: "", modal: null, ready: false,
+  multi: new Set(), anchor: null,   // seleção múltipla (Ctrl/Shift + clique, caixinhas, Ctrl+A)
 };
 
 /* ------------------------------------------------------------ formatação (pt-BR) */
@@ -307,7 +308,7 @@ function fitColumns() {
     return true;
   }
   box.dataset.view = "list";
-  const avail = (box.clientWidth || 1000) - 20 - (P.thumb ? P.thumb + 14 : 0);
+  const avail = (box.clientWidth || 1000) - 44 - (P.thumb ? P.thumb + 14 : 0);   // 34 px à esquerda: caixinha de seleção
   let cols = P.cols.slice();
   const total = () => COLS.name.min + cols.reduce((n, c) => n + colWidth(c) + 14, 0);
   for (const c of COL_DROP_ORDER) { if (total() <= avail) break; cols = cols.filter((x) => x !== c); }
@@ -354,7 +355,7 @@ function headerEl() {
     const on = P.sort.key === c;
     return `<button type="button" class="hc ${COLS[c].cls || ""} ${on ? "on" : ""}" data-sort="${c}" ${sortable ? "" : "disabled"}>${COLS[c].label}${on ? `<i>${P.sort.dir === "asc" ? "↑" : "↓"}</i>` : ""}</button>`;
   };
-  el.innerHTML = `${P.thumb ? "<span></span>" : ""}${cell("name")}${S.cols.map(cell).join("")}`;
+  el.innerHTML = `<button class="pick pick-all" type="button" aria-label="Selecionar todos" title="Selecionar todos (Ctrl+A)"></button>${P.thumb ? "<span></span>" : ""}${cell("name")}${S.cols.map(cell).join("")}`;
   S.header = el; return el;
 }
 function renderList() {
@@ -363,6 +364,7 @@ function renderList() {
   const items = visibleItems();
   if (!items.length) {
     S.rows.clear(); S.groups.clear();
+    if (S.multi.size) { S.multi.clear(); renderSelBar(); }
     const msg = S.search ? ["Nada encontrado", `Nenhum download corresponde a “${esc(S.search)}”.`]
       : S.filter === "all" ? ["Nenhum download ainda", "Cole um link com Ctrl+V ou use o botão sobre os vídeos no navegador."]
         : ["Nada por aqui", "Nenhum download nesta lista."];
@@ -386,6 +388,10 @@ function renderList() {
   }
   const shown = new Set(items.map((i) => i.id));
   for (const [id] of S.rows) if (!shown.has(id)) S.rows.delete(id);
+  let pruned = false; for (const id of S.multi) if (!shown.has(id)) { S.multi.delete(id); pruned = true; }
+  if (pruned || box._picks !== S.multi.size) { box._picks = S.multi.size; renderSelBar(); }
+  const all = S.header && S.header.querySelector(".pick-all");
+  if (all) { const n = S.multi.size; all.classList.toggle("on", n > 0 && n === items.length); all.classList.toggle("some", n > 0 && n < items.length); }
   for (const [g] of S.groups) if (!usedGroups.has(g)) S.groups.delete(g);
   const current = [...box.children];
   if (current.length !== wanted.length || current.some((el, i) => el !== wanted[i])) box.replaceChildren(...wanted);
@@ -394,7 +400,7 @@ function makeRow(it) {
   const row = document.createElement("div");
   row.className = "row"; row.dataset.id = it.id; row.setAttribute("role", "option"); row.tabIndex = -1;
   const P = listPrefs();
-  row.innerHTML = `${P.thumb ? '<div class="thumb"></div>' : ""}<div class="name"><div class="n"></div><div class="m"></div></div>${S.cols.map((c) => `<div class="c c-${c} ${COLS[c].cls || ""}"></div>`).join("")}<div class="row-actions"></div>`;
+  row.innerHTML = `<button class="pick" type="button" tabindex="-1" aria-label="Selecionar"></button>${P.thumb ? '<div class="thumb"></div>' : ""}<div class="name"><div class="n"></div><div class="m"></div></div>${S.cols.map((c) => `<div class="c c-${c} ${COLS[c].cls || ""}"></div>`).join("")}<div class="row-actions"></div>`;
   row._cells = Object.fromEntries(S.cols.map((c) => [c, row.querySelector(`.c-${c}`)]));
   if (row._cells.progress) row._cells.progress.innerHTML = '<div class="bar-line"><b></b></div><span class="pct"></span>';
   if (row._cells.speed) row._cells.speed.innerHTML = '<span class="sp"></span><span class="eta"></span>';
@@ -403,7 +409,7 @@ function makeRow(it) {
 function setText(el, v) { if (el && el.textContent !== v) el.textContent = v; }
 function updateRow(row, it) {
   const r = row._v || (row._v = {}), C = row._cells;
-  row.setAttribute("aria-selected", S.selected === it.id); row.dataset.status = it.status;
+  paintPick(row, it);
   const draggable = S.filter === "queue"; if (row.draggable !== draggable) row.draggable = draggable;
   const th = row.querySelector(".thumb");
   if (th && (r.thumb !== it.thumbnail || r.name !== it.name)) {
@@ -444,18 +450,86 @@ function updateRow(row, it) {
   }
 }
 
+/* ------------------------------------------------------------ seleção múltipla
+   Clique: um item (abre os detalhes). Ctrl+clique ou a caixinha: junta/tira da seleção. Shift+clique: intervalo.
+   Ctrl+A: todos da lista à vista. Esc: limpa. Com vários selecionados, a barra de ações vale para todos. */
+function paintPick(el, it) {
+  const picked = S.multi.has(it.id);
+  el.setAttribute("aria-selected", picked || S.selected === it.id); el.dataset.status = it.status;
+  el.classList.toggle("picked", picked);
+  const pk = el.querySelector(".pick");
+  if (pk && pk.getAttribute("aria-pressed") !== String(picked)) { pk.setAttribute("aria-pressed", String(picked)); pk.setAttribute("aria-label", picked ? "Tirar da seleção" : "Selecionar"); }
+}
+function afterPick() { document.body.classList.toggle("picking", S.multi.size > 0); renderList(); renderDrawer(); renderSelBar(); }
+function togglePick(id, withCurrent = false) {
+  if (withCurrent && !S.multi.size && S.selected && S.selected !== id) S.multi.add(S.selected);   // Ctrl+clique depois de um clique: soma os dois
+  if (S.multi.has(id)) { S.multi.delete(id); if (S.selected === id) S.selected = [...S.multi].pop() || null; }
+  else { S.multi.add(id); S.selected = id; }
+  S.anchor = id; S.drawerKey = "";
+  afterPick();
+}
+function rangePick(toId, keep) {
+  const vis = visibleItems().map((i) => i.id);
+  const a = vis.indexOf(S.anchor || S.selected), b = vis.indexOf(toId);
+  if (a < 0 || b < 0) return togglePick(toId);
+  if (!keep) S.multi.clear();
+  for (const id of vis.slice(Math.min(a, b), Math.max(a, b) + 1)) S.multi.add(id);
+  S.selected = toId; S.drawerKey = "";
+  afterPick();
+}
+function pickAll(on = true) {
+  S.multi = on ? new Set(visibleItems().map((i) => i.id)) : new Set();
+  if (!on) S.anchor = null;
+  afterPick();
+}
+function renderSelBar() {
+  const bar = $("#selbar"); if (!bar) return;
+  document.body.classList.toggle("picking", S.multi.size > 0);
+  const items = [...S.multi].map((id) => S.byId.get(id)).filter(Boolean);
+  bar.hidden = !items.length;
+  if (!items.length) return;
+  const n = items.length, total = visibleItems().length;
+  const can = {
+    start: items.filter((i) => ["paused", "error", "queued", "scheduled"].includes(i.status)).length,
+    pause: items.filter((i) => ["downloading", "queued"].includes(i.status)).length,
+    restart: items.filter((i) => i.status !== "downloading").length,
+  };
+  const RESTART = ico('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.3"/><path d="M3.5 3.8v4.5H8"/>', 15, 1.9);
+  const b = (k, icon, label, count, cls = "") => `<button class="btn sm ${cls}" type="button" data-bulk="${k}" title="${label}${count && count !== n ? ` (${count})` : ""}" aria-label="${label}" ${count === 0 ? "disabled" : ""}>${icon}<span class="lbl">${label}</span>${count && count !== n ? `<span class="mono cnt">${count}</span>` : ""}</button>`;
+  bar.innerHTML = `<b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
+    ${n < total ? `<button class="btn sm ghost" type="button" data-bulk="all" title="Selecionar todos (Ctrl+A)">Todos <span class="mono">${total}</span></button>` : ""}
+    <span class="grow"></span>
+    ${b("start", I.play, "Iniciar", can.start)}${b("pause", I.pause, "Pausar", can.pause)}${b("restart", RESTART, "Baixar de novo", can.restart)}
+    ${b("copy", I.link, "Copiar links", n)}${b("remove", I.trash, "Excluir…", n, "danger")}
+    <button class="btn sm icon ghost" type="button" data-bulk="clear" aria-label="Limpar seleção (Esc)" title="Limpar seleção (Esc)">${I.close}</button>`;
+}
+async function bulk(action) {
+  const items = [...S.multi].map((id) => S.byId.get(id)).filter(Boolean);
+  const ids = (f) => items.filter(f).map((i) => i.id);
+  switch (action) {
+    case "all": return pickAll(true);
+    case "clear": return pickAll(false);
+    case "start": return call("start", ids((i) => ["paused", "error", "queued", "scheduled"].includes(i.status)));
+    case "pause": return call("pause", ids((i) => ["downloading", "queued"].includes(i.status)));
+    case "restart": return call("restart", ids((i) => i.status !== "downloading"));
+    case "copy": await copy(items.map((i) => i.url).join("\n")); return toast({ title: items.length > 1 ? `${items.length} links copiados` : "Link copiado" });
+    case "remove": return confirmRemove(items.map((i) => i.id));
+    default: return null;
+  }
+}
+
 /* ------------------------------------------------------------ grade de miniaturas (como o Explorer) */
 const PLAYABLE = /^(MP4|M4V|WEBM|MKV|MOV|MP3|M4A|OPUS|OGG|WAV|FLAC|GIF|JPG|JPEG|PNG|WEBP)$/;
 function makeTile(it) {
   const t = document.createElement("div");
   t.className = "row tile"; t.dataset.id = it.id; t.setAttribute("role", "option"); t.tabIndex = -1;
-  t.innerHTML = `<div class="thumb"><span class="t-ext"></span><span class="t-badge"></span><div class="t-bar"><b></b></div></div>
+  t.innerHTML = `<button class="pick" type="button" tabindex="-1" aria-label="Selecionar"></button><div class="thumb"><span class="t-ext"></span><span class="t-badge"></span><div class="t-bar"><b></b></div></div>
     <div class="t-name"></div><div class="t-meta"></div><div class="row-actions"></div>`;
   return t;
 }
 function updateTile(t, it) {
   const r = t._v || (t._v = {});
-  t.setAttribute("aria-selected", S.selected === it.id); t.dataset.status = it.status;
+  paintPick(t, it);
   const draggable = S.filter === "queue"; if (t.draggable !== draggable) t.draggable = draggable;
   const th = t.querySelector(".thumb");
   if (r.thumb !== it.thumbnail || r.name !== it.name) {
@@ -581,6 +655,8 @@ function rowActions(it) {
 /* ------------------------------------------------------------ painel de detalhes */
 const ERROR_ACTIONS = {
   login: [["login", "Usar login do navegador"], ["start", "Tentar de novo"]],
+  cookies: [["login", "Revisar o login do navegador"], ["start", "Tentar de novo"]],
+  botcheck: [["start", "Tentar de novo"], ["login", "Usar login do navegador"]],
   expired: [["refresh", "Renovar link"], ["start", "Tentar de novo"]],
   unsupported: [["as-file", "Baixar como arquivo"], ["page", "Abrir página"]],
   novideo: [["as-file", "Baixar como arquivo"], ["page", "Abrir página"]],
@@ -591,12 +667,15 @@ const ERROR_ACTIONS = {
 function renderDrawer() {
   const dr = $("#drawer"), it = S.selected && S.byId.get(S.selected);
   dr.classList.toggle("open", !!it);
-  if (!it) { S.drawerKey = ""; return; }
+  if (!it) { S.drawerKey = ""; if (S.drawerPlayer) { S.drawerPlayer.destroy(); S.drawerPlayer = null; } return; }
   const key = [it.id, it.status, it.errorCode, it.refreshPending, it.thumbnail, it.name, it.path].join("|");
   if (key !== S.drawerKey) {
-    S.drawerKey = key; $("#drawer-in").innerHTML = drawerHTML(it);
-    const v = $("#drawer-in video");
-    if (v) v.addEventListener("error", () => { v.hidden = true; const e = $("#drawer-in .pl-err"); if (e) e.hidden = false; }, { once: true });
+    S.drawerKey = key;
+    if (S.drawerPlayer) { S.drawerPlayer.destroy(); S.drawerPlayer = null; }
+    $("#drawer-in").innerHTML = drawerHTML(it);
+    S.drawerPlayer = mountPlayer($("#drawer-in .player.vxp"), it);
+    if (S.drawerPlayer && S.autoplay) { S.drawerPlayer.media.play().catch(() => {}); S.player = S.drawerPlayer; }
+    S.autoplay = false;
     fitPlayer($("#drawer-in .player"));
   }
   const p = $("#d-prog"); if (p) p.style.width = `${(it.progress * 100).toFixed(1)}%`;
@@ -604,22 +683,6 @@ function renderDrawer() {
   if (bytes) bytes.textContent = it.status === "downloading"
     ? [it.total ? `${fmtSize(it.downloaded)} de ${fmtSize(it.total)}` : fmtSize(it.downloaded), fmtSpeed(it.speed), fmtEta(it.eta, true)].filter(Boolean).join(" · ")
     : it.total ? `${fmtSize(it.downloaded)} de ${fmtSize(it.total)} (${Math.round(it.progress * 100)}%)` : "";
-}
-function mediaKind(it) {
-  if (!it.media) return "";
-  const e = ext(it.name);
-  if (/^(MP4|M4V|WEBM|MKV|MOV)$/.test(e)) return "video";
-  if (/^(MP3|M4A|OPUS|OGG|WAV|FLAC)$/.test(e)) return "audio";
-  if (/^(GIF|JPG|JPEG|PNG|WEBP)$/.test(e)) return "image";
-  return "";
-}
-function playerHTML(it) {
-  const k = mediaKind(it), poster = it.thumbnail ? ` poster="${esc(it.thumbnail)}"` : "";
-  const max = `<button class="btn sm icon ghost pl-max" type="button" data-act="theater" data-id="${it.id}" aria-label="Maximizar" title="Maximizar">${I.expand}</button>`;
-  if (k === "video") return `<div class="player">${max}<video src="${esc(it.media)}" controls preload="metadata"${poster}></video><div class="pl-err" hidden>Este formato não abre aqui. <button class="btn sm" type="button" data-act="open" data-id="${it.id}">Abrir no player do Windows</button></div></div>`;
-  if (k === "audio") return `<div class="player audio" ${it.thumbnail ? `style="--art:url('${esc(it.thumbnail)}')"` : ""}><audio src="${esc(it.media)}" controls preload="metadata"></audio></div>`;
-  if (k === "image") return `<div class="player">${max}<img src="${esc(it.media)}" alt=""></div>`;
-  return "";
 }
 function drawerHTML(it) {
   const prev = playerHTML(it) || (it.thumbnail ? `<div class="preview" style="background-image:url('${esc(it.thumbnail)}')"></div>` : `<div class="preview">${esc(ext(it.name) || "ARQUIVO")}</div>`);
@@ -695,20 +758,294 @@ function bindDrawerResize() {
   grip.addEventListener("pointerup", () => { if (!start) return; start = null; document.body.classList.remove("resizing"); call("settings_save", { drawer_width: S.settings.drawer_width }); });
   grip.addEventListener("dblclick", () => { S.settings.drawer_width = 380; applyDrawerWidth(); call("settings_save", { drawer_width: 380 }); });
 }
-function openTheater(id) {
-  const it = S.byId.get(id); if (!it || !it.media) return;
-  const small = $("#drawer-in video"); const t = small ? small.currentTime : 0; if (small) small.pause();
-  const k = mediaKind(it);
-  const el = document.createElement("div"); el.className = "theater"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", it.name);
-  el.innerHTML = `<div class="th-top"><span>${esc(it.name)}</span><button class="btn sm icon ghost" type="button" aria-label="Fechar (Esc)" data-close>${I.close}</button></div>
-    ${k === "image" ? `<img src="${esc(it.media)}" alt="">` : `<video src="${esc(it.media)}" controls autoplay></video>`}`;
-  document.body.append(el);
-  const v = el.querySelector("video"); if (v && t) v.addEventListener("loadedmetadata", () => { v.currentTime = t; }, { once: true });
-  const close = () => { if (v) { v.pause(); v.removeAttribute("src"); v.load(); } el.remove(); document.removeEventListener("keydown", onKey, true); };
-  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
-  document.addEventListener("keydown", onKey, true);
-  el.addEventListener("click", (e) => { if (e.target.closest("[data-close]") || e.target === el) close(); });
+/* ------------------------------------------------------------ player do Vortex (detalhes e cinema)
+   Controles próprios no visual do app: anterior/próximo da lista, ±10 s, velocidade, volume, repetir, cinema e tela
+   cheia de verdade (a janela inteira, sem a barra de título; sai com Esc ou pelo botão do próprio player). */
+const PL = { volume: 1, muted: false, rate: 1, autoNext: false, loop: false };   // valem para a sessão inteira
+const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const PI = {
+  play: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.2c0-.8.9-1.3 1.6-.9l11.5 7.3c.6.4.6 1.4 0 1.8L8.6 19.7c-.7.4-1.6-.1-1.6-.9z"/></svg>',
+  pause: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.2" height="16" rx="1.3"/><rect x="13.8" y="4" width="4.2" height="16" rx="1.3"/></svg>',
+  big: '<svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.2c0-.8.9-1.3 1.6-.9l11.5 7.3c.6.4.6 1.4 0 1.8L8.6 19.7c-.7.4-1.6-.1-1.6-.9z"/></svg>',
+  prev: '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.6 5.3c.6-.4 1.4 0 1.4.8v11.8c0 .8-.8 1.2-1.4.8L10 13c-.6-.4-.6-1.3 0-1.7z"/><rect x="4" y="5" width="2.6" height="14" rx="1.1"/></svg>',
+  next: '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.4 5.3C4.8 4.9 4 5.3 4 6.1v11.8c0 .8.8 1.2 1.4.8L14 13c.6-.4.6-1.3 0-1.7z"/><rect x="17.4" y="5" width="2.6" height="14" rx="1.1"/></svg>',
+  back: `${ico('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.3"/><path d="M3.5 3.8v4.5H8"/>', 20, 1.9)}<b>10</b>`,
+  fwd: `${ico('<path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1l2.6 2.4"/><path d="M20.5 3.8v4.5H16"/>', 20, 1.9)}<b>10</b>`,
+  vol: ico('<path d="M11 5 6.5 9H3v6h3.5l4.5 4z" fill="currentColor"/><path d="M15.5 8.8a4.5 4.5 0 0 1 0 6.4"/><path d="M18.5 5.8a8.6 8.6 0 0 1 0 12.4"/>', 18),
+  mute: ico('<path d="M11 5 6.5 9H3v6h3.5l4.5 4z" fill="currentColor"/><path d="m22 9.5-5 5"/><path d="m17 9.5 5 5"/>', 18),
+  full: ico('<path d="M8.5 3.5h-3a2 2 0 0 0-2 2v3"/><path d="M20.5 8.5v-3a2 2 0 0 0-2-2h-3"/><path d="M3.5 15.5v3a2 2 0 0 0 2 2h3"/><path d="M15.5 20.5h3a2 2 0 0 0 2-2v-3"/>', 18),
+  unfull: ico('<path d="M8.5 3.5v3a2 2 0 0 1-2 2h-3"/><path d="M20.5 8.5h-3a2 2 0 0 1-2-2v-3"/><path d="M3.5 15.5h3a2 2 0 0 1 2 2v3"/><path d="M15.5 20.5v-3a2 2 0 0 1 2-2h3"/>', 18),
+  cinema: ico('<rect x="2.5" y="5" width="19" height="14" rx="2.2"/><path d="M2.5 9h19"/>', 18),
+  loop: ico('<path d="m17 2.5 3.5 3.5-3.5 3.5"/><path d="M3.5 11.5v-1a4.5 4.5 0 0 1 4.5-4.5h12.5"/><path d="m7 21.5-3.5-3.5 3.5-3.5"/><path d="M20.5 12.5v1a4.5 4.5 0 0 1-4.5 4.5H3.5"/>', 17),
+};
+const rateLabel = (r) => `${String(r).replace(".", ",")}×`;
+const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+
+function mediaKind(it) {
+  if (!it || !it.media) return "";
+  const e = ext(it.name);
+  if (/^(MP4|M4V|WEBM|MKV|MOV)$/.test(e)) return "video";
+  if (/^(MP3|M4A|OPUS|OGG|WAV|FLAC)$/.test(e)) return "audio";
+  if (/^(GIF|JPG|JPEG|PNG|WEBP)$/.test(e)) return "image";
+  return "";
 }
+function playerHTML(it, inTheater = false) {
+  const k = mediaKind(it);
+  if (!k) return "";
+  if (k === "image") {
+    const max = inTheater ? "" : `<button class="btn sm icon ghost pl-max" type="button" data-act="theater" data-id="${it.id}" aria-label="Ver em tela grande" title="Ver em tela grande">${I.expand}</button>`;
+    return `<div class="player" data-kind="image">${max}<img src="${esc(it.media)}" alt=""></div>`;
+  }
+  const poster = it.thumbnail && k === "video" ? ` poster="${esc(it.thumbnail)}"` : "";
+  const tag = k === "video" ? `<video src="${esc(it.media)}" preload="metadata" playsinline${poster}></video>` : `<audio src="${esc(it.media)}" preload="metadata"></audio>`;
+  const b = (p, icon, label, key = "", cls = "") => `<button type="button" class="${cls}" data-p="${p}" title="${label}${key ? ` (${key})` : ""}" aria-label="${label}">${icon}</button>`;
+  return `<div class="player vxp ${k === "audio" ? "audio" : ""}" data-kind="${k}" tabindex="0" aria-label="Player: ${esc(it.name)}" ${k === "audio" && it.thumbnail ? `style="--art:url('${esc(it.thumbnail)}')"` : ""}>
+    ${tag}
+    ${k === "video" ? `<button class="vxp-big" type="button" data-p="play" aria-label="Reproduzir">${PI.big}</button>` : ""}
+    <div class="vxp-ui">
+      <div class="vxp-seek" role="slider" aria-label="Posição do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="buf"></i><i class="fill"></i><i class="knob"></i><span class="tip"></span></div>
+      <div class="vxp-row">
+        ${b("prev", PI.prev, "Anterior da lista", "Shift+P")}${b("back", PI.back, "Voltar 10 segundos", "J", "skip")}${b("play", PI.play, "Reproduzir", "Espaço", "pp")}${b("fwd", PI.fwd, "Avançar 10 segundos", "L", "skip")}${b("next", PI.next, "Próximo da lista", "Shift+N")}
+        <span class="vxp-time">0:00<span class="tot"> <i>/</i> 0:00</span></span><span class="grow"></span>
+        <button type="button" class="vxp-rate" data-p="rate" title="Velocidade e repetição" aria-label="Velocidade" aria-haspopup="menu">1×</button>
+        <span class="vxp-vol">${b("mute", PI.vol, "Som", "M")}<input type="range" min="0" max="1" step="0.05" aria-label="Volume"></span>
+        ${k === "video" ? `${inTheater ? "" : b("cinema", PI.cinema, "Modo cinema", "C")}${b("full", PI.full, "Tela cheia", "F")}` : ""}
+      </div>
+    </div>
+    <div class="vxp-menu" role="menu" hidden></div>
+    <div class="pl-err" hidden>Este formato não abre aqui. <button class="btn sm" type="button" data-act="open" data-id="${it.id}">Abrir no player do Windows</button></div>
+  </div>`;
+}
+
+/* Liga os controles a um <video>/<audio> já na página. Devolve o controle do player (ou null). */
+function mountPlayer(box, it, { theater = false } = {}) {
+  const m = box && box.querySelector("video, audio");
+  if (!m) return null;
+  const q = (s) => box.querySelector(s);
+  const ui = { pp: q(".pp"), seek: q(".vxp-seek"), fill: q(".vxp-seek .fill"), buf: q(".vxp-seek .buf"), knob: q(".vxp-seek .knob"),
+    tip: q(".vxp-seek .tip"), time: q(".vxp-time"), rate: q(".vxp-rate"), vol: q(".vxp-vol input"), mute: q('[data-p="mute"]'),
+    menu: q(".vxp-menu"), full: q('[data-p="full"]'), err: q(".pl-err") };
+  m.volume = PL.volume; m.muted = PL.muted; m.playbackRate = PL.rate; m.loop = PL.loop;
+  let dragging = false, idleT = 0, alive = true;
+  const ctl = { box, media: m, id: it.id, theater };
+
+  function paintTime(t) {
+    const d = m.duration;
+    const pct = Number.isFinite(d) && d > 0 ? Math.min(100, (t / d) * 100) : 0;
+    ui.fill.style.width = `${pct}%`; ui.knob.style.left = `${pct}%`;
+    ui.seek.setAttribute("aria-valuenow", String(Math.round(pct)));
+    ui.time.innerHTML = `${clock(t)}<span class="tot"> <i>/</i> ${Number.isFinite(d) ? clock(d) : "--:--"}</span>`;
+  }
+  const paint = () => {
+    const playing = !m.paused && !m.ended;
+    box.classList.toggle("playing", playing);
+    ui.pp.innerHTML = playing ? PI.pause : PI.play;
+    ui.pp.setAttribute("aria-label", playing ? "Pausar" : "Reproduzir");
+    if (!dragging) paintTime(m.currentTime);
+  };
+  const paintBuf = () => { try { const d = m.duration; if (m.buffered.length && d > 0) ui.buf.style.width = `${Math.min(100, (m.buffered.end(m.buffered.length - 1) / d) * 100)}%`; } catch { /* */ } };
+  const paintVol = () => {
+    ui.vol.value = m.muted ? 0 : m.volume;
+    ui.vol.style.setProperty("--v", `${(m.muted ? 0 : m.volume) * 100}%`);
+    ui.mute.innerHTML = m.muted || m.volume === 0 ? PI.mute : PI.vol;
+  };
+  const paintRate = () => { ui.rate.textContent = rateLabel(m.playbackRate); ui.rate.classList.toggle("on", m.playbackRate !== 1); };
+
+  // controles somem sozinhos durante a reprodução (e o cursor também, no cinema)
+  function wake() {
+    box.classList.add("awake");
+    clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!m.paused && ui.menu.hidden && !dragging) box.classList.remove("awake"); }, theater ? 2600 : 2200);
+    if (theater && TH) { TH.el.classList.add("awake"); clearTimeout(TH.idle); TH.idle = setTimeout(() => { if (!m.paused && ui.menu.hidden) TH.el.classList.remove("awake"); }, 2600); }
+  }
+  const toggle = () => { if (m.paused || m.ended) m.play().catch(() => {}); else m.pause(); wake(); };
+  const seekBy = (s) => { if (Number.isFinite(m.duration)) m.currentTime = Math.max(0, Math.min(m.duration, m.currentTime + s)); wake(); paint(); flashHint(`${s > 0 ? "+" : "−"}${Math.abs(s)} s`); };
+  const setVol = (v) => { m.volume = PL.volume = Math.max(0, Math.min(1, v)); m.muted = PL.muted = m.volume === 0 ? m.muted : false; paintVol(); flashHint(`Volume ${Math.round(m.volume * 100)}%`); };
+  const setRate = (r) => { m.playbackRate = PL.rate = r; paintRate(); flashHint(`Velocidade ${rateLabel(r)}`); };
+  function flashHint(text) {
+    let h = box.querySelector(".vxp-hint");
+    if (!h) { h = document.createElement("div"); h.className = "vxp-hint"; box.append(h); }
+    h.textContent = text; h.classList.add("on"); clearTimeout(h._t); h._t = setTimeout(() => h.classList.remove("on"), 700);
+  }
+  function openMenu() {
+    if (!ui.menu.hidden) { ui.menu.hidden = true; return; }
+    ui.menu.innerHTML = `<div class="cap">VELOCIDADE</div><div class="rates">${RATES.map((r) => `<button type="button" role="menuitemradio" aria-checked="${r === m.playbackRate}" data-rate="${r}">${rateLabel(r)}</button>`).join("")}</div>
+      <label class="ck"><input type="checkbox" data-opt="loop" ${m.loop ? "checked" : ""}>Repetir este vídeo</label>
+      <label class="ck"><input type="checkbox" data-opt="auto" ${PL.autoNext ? "checked" : ""}>Ao terminar, tocar o próximo</label>`;
+    ui.menu.hidden = false; wake();
+  }
+  // posição pelo arraste na barra
+  const at = (e) => { const r = ui.seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  ui.seek.addEventListener("pointerdown", (e) => { if (!Number.isFinite(m.duration)) return; dragging = true; ui.seek.setPointerCapture(e.pointerId); box.classList.add("scrub"); paintTime(at(e) * m.duration); });
+  ui.seek.addEventListener("pointermove", (e) => {
+    if (!Number.isFinite(m.duration)) return;
+    const f = at(e); ui.tip.textContent = clock(f * m.duration); ui.tip.style.left = `${f * 100}%`;
+    if (dragging) paintTime(f * m.duration);
+  });
+  ui.seek.addEventListener("pointerup", (e) => { if (!dragging) return; dragging = false; box.classList.remove("scrub"); m.currentTime = at(e) * m.duration; paint(); });
+  ui.vol.addEventListener("input", () => { m.volume = PL.volume = +ui.vol.value; m.muted = PL.muted = +ui.vol.value === 0; paintVol(); });
+
+  box.addEventListener("click", (e) => {
+    const r = e.target.closest("[data-rate]");
+    if (r) { e.stopPropagation(); setRate(+r.dataset.rate); ui.menu.hidden = true; return; }
+    const b = e.target.closest("[data-p]");
+    if (!b) { if (e.target === m) { e.stopPropagation(); toggle(); } return; }
+    e.stopPropagation();
+    const p = b.dataset.p;
+    if (p === "play") toggle();
+    else if (p === "back") seekBy(-10);
+    else if (p === "fwd") seekBy(10);
+    else if (p === "prev") playerStep(-1);
+    else if (p === "next") playerStep(1);
+    else if (p === "mute") { m.muted = PL.muted = !m.muted; if (!m.muted && m.volume === 0) m.volume = PL.volume = 0.6; paintVol(); }
+    else if (p === "rate") openMenu();
+    else if (p === "cinema") openTheater(it.id, { at: m.currentTime, play: true });
+    else if (p === "full") { if (theater) setFull(!(TH && TH.full)); else openTheater(it.id, { at: m.currentTime, full: true }); }
+  });
+  ui.menu.addEventListener("change", (e) => {
+    const o = e.target.dataset.opt;
+    if (o === "loop") m.loop = PL.loop = e.target.checked;
+    if (o === "auto") PL.autoNext = e.target.checked;
+  });
+  m.addEventListener("dblclick", (e) => { e.stopPropagation(); if (m.tagName !== "VIDEO") return; if (theater) setFull(!(TH && TH.full)); else openTheater(it.id, { at: m.currentTime, full: true }); });
+  box.addEventListener("pointermove", wake);
+  box.addEventListener("pointerdown", () => { S.player = ctl; });
+  box.addEventListener("focusin", () => { S.player = ctl; });
+  for (const ev of ["play", "pause", "ended", "timeupdate", "loadedmetadata", "durationchange", "seeked"]) m.addEventListener(ev, () => { if (alive) paint(); });
+  m.addEventListener("progress", paintBuf);
+  m.addEventListener("loadedmetadata", paintBuf);
+  m.addEventListener("pause", () => { box.classList.add("awake"); if (TH && theater) TH.el.classList.add("awake"); });
+  m.addEventListener("ended", () => { if (PL.autoNext && !m.loop) playerStep(1, true); });
+  m.addEventListener("error", () => { if (m.error && m.error.code) { box.classList.add("broken"); ui.err.hidden = false; } }, { once: true });
+  document.addEventListener("pointerdown", function outside(e) { if (!alive) return document.removeEventListener("pointerdown", outside, true); if (!ui.menu.hidden && !ui.menu.contains(e.target) && e.target !== ui.rate) ui.menu.hidden = true; }, true);
+
+  ctl.toggle = toggle; ctl.seekBy = seekBy; ctl.setVol = setVol; ctl.setRate = setRate;
+  ctl.mute = () => { m.muted = PL.muted = !m.muted; paintVol(); flashHint(m.muted ? "Sem som" : "Com som"); };
+  ctl.faster = (d) => { const i = RATES.indexOf(m.playbackRate); setRate(RATES[Math.max(0, Math.min(RATES.length - 1, (i < 0 ? 3 : i) + d))]); };
+  ctl.destroy = () => { alive = false; clearTimeout(idleT); try { m.pause(); m.removeAttribute("src"); m.load(); } catch { /* */ } if (S.player === ctl) S.player = null; };
+  paint(); paintVol(); paintRate(); box.classList.add("awake");
+  return ctl;
+}
+
+/* Anterior/próximo: as mídias na ordem da lista que está na tela (filtro, busca e ordenação valem). */
+function mediaNeighbor(id, dir) {
+  const list = visibleItems().filter((i) => mediaKind(i));
+  const i = list.findIndex((x) => x.id === id);
+  return i < 0 ? null : list[i + dir] || null;
+}
+function playerStep(dir, auto = false) {
+  const cur = TH ? TH.id : S.selected;
+  const n = mediaNeighbor(cur, dir);
+  if (!n) { if (!auto) toast({ title: dir > 0 ? "Esta é a última mídia da lista" : "Esta é a primeira mídia da lista" }); return; }
+  if (TH) loadTheater(n.id, { play: true });
+  else S.autoplay = true;
+  S.selected = n.id; S.drawerKey = ""; renderList(); renderDrawer();
+  S.rows.get(n.id)?.scrollIntoView({ block: "nearest" });
+}
+
+/* Cinema (janela inteira) e tela cheia de verdade (o Windows esconde a barra de título). */
+let TH = null;
+function openTheater(id, { at = 0, play = true, full = false } = {}) {
+  const it = S.byId.get(id); if (!it || !it.media) return;
+  const small = S.drawerPlayer; if (small) small.media.pause();
+  if (!TH) {
+    const el = document.createElement("div");
+    el.className = "theater awake"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
+    el.innerHTML = `<div class="th-top"><div class="th-t"><b></b><span></span></div>
+      <button class="btn sm ghost th-full" type="button" data-th="full"></button>
+      <button class="btn sm ghost th-x" type="button" data-th="close" title="Fechar o player (Esc)">${I.close}<span>Fechar player</span></button></div>
+      <div class="th-stage"></div>`;
+    document.body.append(el);
+    TH = { el, id, full: false, ctl: null, idle: 0 };
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-th]");
+      if (b) { e.stopPropagation(); return b.dataset.th === "close" ? closeTheater() : setFull(!TH.full); }
+      if (e.target === el || e.target.classList.contains("th-stage")) closeTheater();
+    });
+    el.addEventListener("pointermove", () => { el.classList.add("awake"); clearTimeout(TH.idle); TH.idle = setTimeout(() => { const v = TH && TH.ctl && TH.ctl.media; if (TH && (!v || !v.paused)) TH.el.classList.remove("awake"); }, 2600); });
+    paintFullBtn();
+  }
+  loadTheater(id, { at, play });
+  if (full) setFull(true);
+}
+function loadTheater(id, { at = 0, play = true } = {}) {
+  const it = S.byId.get(id); if (!TH || !it || !it.media) return;
+  if (TH.ctl) TH.ctl.destroy();
+  TH.id = id;
+  const list = visibleItems().filter((i) => mediaKind(i));
+  const pos = list.findIndex((x) => x.id === id);
+  TH.el.querySelector(".th-t b").textContent = it.name;
+  TH.el.querySelector(".th-t span").textContent = pos >= 0 && list.length > 1 ? `${pos + 1} de ${list.length}` : "";
+  TH.el.setAttribute("aria-label", it.name);
+  const stage = TH.el.querySelector(".th-stage");
+  stage.innerHTML = playerHTML(it, true);
+  const box = stage.firstElementChild;
+  TH.ctl = mountPlayer(box, it, { theater: true });
+  if (TH.ctl) {
+    const v = TH.ctl.media;
+    if (at) v.addEventListener("loadedmetadata", () => { v.currentTime = at; }, { once: true });
+    if (play) v.play().catch(() => {});
+    S.player = TH.ctl;
+    box.focus({ preventScroll: true });
+  }
+}
+function paintFullBtn() {
+  if (!TH) return;
+  const b = TH.el.querySelector(".th-full");
+  b.innerHTML = TH.full ? `${PI.unfull}<span>Sair da tela cheia</span>` : `${PI.full}<span>Tela cheia</span>`;
+  b.title = TH.full ? "Sair da tela cheia (Esc ou F)" : "Tela cheia (F)";
+  const pf = TH.ctl && TH.ctl.box.querySelector('[data-p="full"]');
+  if (pf) { pf.innerHTML = TH.full ? PI.unfull : PI.full; pf.setAttribute("aria-label", TH.full ? "Sair da tela cheia" : "Tela cheia"); pf.title = TH.full ? "Sair da tela cheia (F)" : "Tela cheia (F)"; }
+}
+async function setFull(on) {
+  if (!TH) return;
+  TH.full = !!on;
+  TH.el.classList.toggle("full", TH.full);
+  paintFullBtn();
+  await call("set_fullscreen", TH.full);
+}
+function closeTheater() {
+  if (!TH) return;
+  const { el, ctl, full } = TH;
+  if (full) call("set_fullscreen", false);
+  if (ctl) ctl.destroy();
+  clearTimeout(TH.idle);
+  el.remove();
+  TH = null;
+  S.player = S.drawerPlayer || null;
+}
+// teclado do player: no cinema sempre; nos detalhes, quando o player foi clicado
+function playerKeys(e) {
+  if (S.modal) return;
+  if (TH && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return TH.full ? setFull(false) : closeTheater(); }
+  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) && document.activeElement?.type !== "range";
+  if (typing) return;
+  const p = TH ? TH.ctl : S.player && S.player.box.contains(document.activeElement) ? S.player : null;
+  const img = TH && !TH.ctl;
+  if (!p && !img) return;
+  const k = e.key, K = k.toLowerCase();
+  let done = true;
+  if (e.shiftKey && K === "n") playerStep(1);
+  else if (e.shiftKey && K === "p") playerStep(-1);
+  else if (img && (k === "ArrowRight" || k === "ArrowLeft")) playerStep(k === "ArrowRight" ? 1 : -1);
+  else if (img && K === "f") setFull(!TH.full);
+  else if (!p) done = false;
+  else if (k === " " || K === "k") p.toggle();
+  else if (k === "ArrowRight") p.seekBy(5);
+  else if (k === "ArrowLeft") p.seekBy(-5);
+  else if (K === "l") p.seekBy(10);
+  else if (K === "j") p.seekBy(-10);
+  else if (k === "ArrowUp" && TH) p.setVol(p.media.volume + 0.1);
+  else if (k === "ArrowDown" && TH) p.setVol(p.media.volume - 0.1);
+  else if (K === "m") p.mute();
+  else if (k === ">" || (e.shiftKey && k === ".")) p.faster(1);
+  else if (k === "<" || (e.shiftKey && k === ",")) p.faster(-1);
+  else if (K === "f" && p.media.tagName === "VIDEO") { if (TH) setFull(!TH.full); else openTheater(p.id, { at: p.media.currentTime, full: true }); }
+  else if (K === "c" && !TH && p.media.tagName === "VIDEO") openTheater(p.id, { at: p.media.currentTime });
+  else done = false;
+  if (done) { e.preventDefault(); e.stopPropagation(); }
+}
+document.addEventListener("keydown", playerKeys, true);
 
 /* ------------------------------------------------------------ barra de status */
 function renderStatus() {
@@ -762,6 +1099,8 @@ function confirmRemove(ids) {
     const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
     m.close(); if (x === "cancel") return;
     await call("remove", ids, x === "files"); if (ids.includes(S.selected)) S.selected = null;
+    for (const id of ids) S.multi.delete(id);
+    renderSelBar();
   });
 }
 
@@ -1020,8 +1359,9 @@ function openAdd(prefill = "") {
       foot.innerHTML = `<span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" disabled>Baixar agora</button>`; return;
     }
     if (!r.ok) {
-      res.innerHTML = `<div class="notice"><strong>${r.code === "login" ? "O site pede login" : "Não encontrei um vídeo neste link"}</strong>${esc(r.error)}
-        <div class="acts">${r.code === "login" ? `<button class="btn sm primary" data-x="login">Usar login do navegador</button>` : ""}<button class="btn sm" data-x="as-file">Baixar como arquivo mesmo assim</button><button class="btn sm" data-x="retry">Tentar de novo</button></div></div>`;
+      const LOGINISH = { login: "O site pede login", cookies: "Login do navegador indisponível", botcheck: "Verificação do YouTube" };
+      res.innerHTML = `<div class="notice"><strong>${LOGINISH[r.code] || "Não encontrei um vídeo neste link"}</strong>${esc(r.error)}
+        <div class="acts">${LOGINISH[r.code] ? `<button class="btn sm primary" data-x="login">${r.code === "cookies" ? "Revisar o login do navegador" : "Usar login do navegador"}</button>` : ""}<button class="btn sm" data-x="as-file">Baixar como arquivo mesmo assim</button><button class="btn sm" data-x="retry">Tentar de novo</button></div></div>`;
       foot.innerHTML = `<span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button>`; return;
     }
     const dup = r.duplicate ? `<div class="notice info"><strong>Você já baixou isto</strong>${esc(r.duplicate.name)} · ${esc(fmtTime(r.duplicate.when))}<div class="acts"><button class="btn sm" data-x="dup-open">Abrir o arquivo</button></div></div>` : "";
@@ -1497,7 +1837,15 @@ function bindStatic() {
   document.querySelector(".side").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; S.filter = b.dataset.f; renderNav(); renderTop(); renderList(); });
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]"); if (b && !b.closest(".modal")) { e.stopPropagation(); return act(b.dataset.act, b.dataset.id, b); }
-    const row = e.target.closest(".row"); if (row) { S.selected = row.dataset.id; S.drawerKey = ""; renderList(); renderDrawer(); row.focus(); }
+    const bk = e.target.closest("[data-bulk]"); if (bk) { e.stopPropagation(); return bulk(bk.dataset.bulk); }
+    if (e.target.closest(".pick-all")) { e.stopPropagation(); const n = visibleItems().length; return pickAll(!(S.multi.size && S.multi.size === n)); }
+    const row = e.target.closest(".row"); if (!row) return;
+    const id = row.dataset.id;
+    if (e.target.closest(".pick")) { e.stopPropagation(); return togglePick(id); }
+    if (e.ctrlKey || e.metaKey) { e.stopPropagation(); return togglePick(id, true); }
+    if (e.shiftKey && (S.anchor || S.selected)) { e.stopPropagation(); return rangePick(id, e.ctrlKey || e.metaKey); }
+    if (S.multi.size) { S.multi.clear(); document.body.classList.remove("picking"); renderSelBar(); }
+    S.selected = id; S.anchor = id; S.drawerKey = ""; renderList(); renderDrawer(); row.focus();
   });
   $("#list").addEventListener("dblclick", (e) => {
     const row = e.target.closest(".row"); if (!row) return; const it = S.byId.get(row.dataset.id); if (!it) return;
@@ -1522,8 +1870,10 @@ function bindStatic() {
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return S.modal ? null : openPalette(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") { e.preventDefault(); return S.modal ? null : openAdd(); }
-    if (e.key === "Escape") { if (S.modal && S.modal.dismissable) return S.modal.close(); if (!S.modal && S.selected) return act("close-drawer"); }
+    if (e.key === "Escape") { if (S.modal && S.modal.dismissable) return S.modal.close(); if (!S.modal && S.multi.size) return pickAll(false); if (!S.modal && S.selected) return act("close-drawer"); }
     if (S.modal || typing) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); return pickAll(true); }
+    if (e.key === "Delete" && S.multi.size) return confirmRemove([...S.multi]);
     const vis = visibleItems(); const i = vis.findIndex((x) => x.id === S.selected);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (n) { S.selected = n.id; renderList(); renderDrawer(); S.rows.get(n.id)?.scrollIntoView({ block: "nearest" }); } }
     const it = S.selected && S.byId.get(S.selected); if (!it) return;

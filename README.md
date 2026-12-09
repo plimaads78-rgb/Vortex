@@ -45,7 +45,9 @@ ao Releases. O arquivo `.sha256` ao lado do instalador permite conferir a integr
 - Downloads em partes paralelas com retomada; sessão guardada só no computador, protegida pelo Windows.
 
 **Interface**
-- Lista com colunas ou grade de miniaturas, player e modo cinema, prévia ao passar o mouse.
+- Lista com colunas ou grade de miniaturas, prévia ao passar o mouse.
+- Player próprio com anterior/próximo, ±10 s, velocidade e tela cheia de verdade (Esc sai).
+- Seleção de vários downloads (caixinhas, Ctrl/Shift+clique, Ctrl+A) com ações em lote.
 - `Ctrl+K` busca e comandos, `Ctrl+V` cola um link, arrastar links para a janela.
 - Mini-janela de progresso, avisos curtos e configuráveis (duração, posição, sons) e bandeja do sistema.
 

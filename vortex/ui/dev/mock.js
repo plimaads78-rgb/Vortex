@@ -17,6 +17,14 @@
     mk({ name: "ubuntu-24.04-desktop-amd64.iso", url: "https://releases.exemplo.com/ubuntu-24.04-desktop-amd64.iso", status: "downloading", total: 6.1e9, downloaded: 2.2e9, category: "Compactados", site: "releases.exemplo.com", created: now - 600, connections: 8 }),
     mk({ name: "Documentário — A história da internet", url: "https://www.youtube.com/watch?v=doc", kind: "video", status: "downloading", total: 1.42e9, downloaded: 0.9e9, category: "Vídeos", site: "youtube.com", thumbnail: thumb(355), created: now - 120, quality: "1080", container: "mp4", uploader: "Canal Ciência", duration: 2883 }),
   ];
+  // ?mock&media: mídias de amostra para testar o player (arquivos servidos só no teste)
+  if (location.search.includes("media")) {
+    items.push(
+      mk({ name: "Amostra horizontal.webm", url: "https://exemplo.com/a.webm", kind: "video", status: "completed", total: 2e6, downloaded: 2e6, category: "Vídeos", site: "exemplo.com", created: now - 50, completed: now - 40, media: "dev/amostra-1.webm", thumbnail: thumb(30), duration: 12 }),
+      mk({ name: "Amostra vertical.webm", url: "https://exemplo.com/b.webm", kind: "video", status: "completed", total: 1e6, downloaded: 1e6, category: "Vídeos", site: "exemplo.com", created: now - 45, completed: now - 35, media: "dev/amostra-2.webm", thumbnail: thumb(280), duration: 8 }),
+      mk({ name: "Amostra imagem.png", url: "https://exemplo.com/c.png", status: "completed", total: 2e5, downloaded: 2e5, category: "Imagens", site: "exemplo.com", created: now - 44, completed: now - 34, media: "dev/amostra-3.png" }),
+    );
+  }
   const segs = Array.from({ length: 8 }, (_, i) => ({ from: i / 8, size: 1 / 8, done: [1, 1, 0.82, 0.71, 0.6, 0.5, 0.33, 0.12][i] }));
   const settings = { download_dir: "D:\\Downloads\\Vortex", organize_by_category: true, subfolder_by_extension: true, categories: { "Vídeos": ["mp4", "mkv"], "Músicas": ["mp3"], "Imagens": ["jpg"], "Documentos": ["pdf", "xlsx"], "Compactados": ["zip", "iso"], "Programas": ["exe"] },
     connections: 8, max_simultaneous: 3, speed_limit_enabled: false, speed_limit_kbps: 2048, minimize_to_tray: true, autostart: false, show_mini_window: true, clipboard_monitor: true, game_mode: false, group_by: "date",
@@ -38,7 +46,7 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.3.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.4.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },
@@ -64,6 +72,7 @@
     telegram_logout: () => { window.__tg.logged = false; return ok({ ok: true }); }, telegram_open_apps: () => ok(true),
     browsers_pick_tor: () => ok({ ok: false }), open_path: () => ok(true),
     settings_get: () => ok(JSON.parse(JSON.stringify(settings))),
+    set_fullscreen: (on) => ok(!!on),
     settings_save: (v) => { Object.assign(settings, v); return ok(true); },
     probe: (url) => new Promise((res) => setTimeout(() => {
       if (url.includes("playlist")) return res({ ok: true, kind: "playlist", title: "Curso completo de fotografia", site: "Youtube", uploader: "Escola Foto", count: 6, source: url, page: url, choice: { quality: "1080", container: "mp4", category: "", always_best: false },

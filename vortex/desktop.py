@@ -244,6 +244,19 @@ class Api:
         return engine_update.check_and_update(self._s, force=True)
 
     # janelas
+    def set_fullscreen(self, on):
+        """Tela cheia de verdade para o player (some a barra de título e o X da janela)."""
+        on = bool(on)
+        win = self._app.main
+        if win is None or bool(getattr(self._app, "_fullscreen", False)) == on:
+            return on
+        try:
+            win.toggle_fullscreen()
+            self._app._fullscreen = on
+        except Exception:  # noqa: BLE001
+            logger.exception("tela cheia")
+        return bool(getattr(self._app, "_fullscreen", False))
+
     def set_focus(self, focused):
         self._svc.ui_focused = bool(focused)
         if focused:

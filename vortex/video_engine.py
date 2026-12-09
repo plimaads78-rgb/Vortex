@@ -106,6 +106,10 @@ class _Logger:
         self.errors.append(str(msg))
 
 
+_COOKIE_READ_FAIL = ("cookie database", "cookies database", "failed to load cookies", "dpapi", "failed to decrypt",
+                     "keyring", "local state file", "cookies are no longer valid", "unsupported browser")
+
+
 def classify_error(text: str) -> tuple[str, str]:
     """Converte erros do yt-dlp em (código, mensagem clara em português)."""
     low = (text or "").lower()
@@ -113,7 +117,14 @@ def classify_error(text: str) -> tuple[str, str]:
         return "drm", "Este vídeo é protegido por DRM e não pode ser baixado."
     if "unsupported url" in low:
         return "unsupported", "Este site não foi reconhecido como site de vídeo."
-    if any(k in low for k in ("sign in", "login", "log in", "cookies", "private video", "age-restricted",
+    # falha ao LER o login do navegador (navegador aberto, criptografia nova do Chrome…): não é o site pedindo login
+    if any(k in low for k in _COOKIE_READ_FAIL):
+        return "cookies", ("Não consegui usar o login do navegador escolhido em Configurações › Vídeos (com o navegador "
+                           "aberto, o Windows bloqueia o arquivo). Feche o navegador ou escolha “Não usar”.")
+    if "not a bot" in low:
+        return "botcheck", ("O YouTube pediu uma verificação anti-robô para esta conexão. Tente de novo em alguns minutos; "
+                            "se continuar, escolha o navegador em que você está logado em Configurações › Vídeos.")
+    if any(k in low for k in ("sign in", "login", "log in", "private video", "age-restricted",
                               "age restricted", "confirm you", "members-only", "premium")):
         return "login", "O site pede login para este conteúdo. Entre na sua conta no navegador e tente de novo."
     if "ffmpeg" in low:
@@ -235,6 +246,24 @@ def _base_options(settings, logger: _Logger, proxy: str = "") -> dict:
     return opts
 
 
+_RETRY_WITHOUT_COOKIES = ("cookies", "login", "botcheck", "generic", "expired", "unavailable")
+
+
+def _without_settings_cookies(opts: dict, settings, url: str) -> dict | None:
+    """As mesmas opções sem o login do navegador/arquivo de cookies das Configurações (None se não havia)."""
+    if _cookies_for(url):            # o login veio da extensão (X, Instagram…): esse vale
+        return None
+    file = (settings.get("cookies_file") or "").strip()
+    uses_file = bool(file) and opts.get("cookiefile") == file
+    if not opts.get("cookiesfrombrowser") and not uses_file:
+        return None
+    alt = dict(opts)
+    alt.pop("cookiesfrombrowser", None)
+    if uses_file:
+        alt.pop("cookiefile", None)
+    return alt
+
+
 # ------------------------------------------------------------------ análise
 def _size(f: dict, duration: float) -> int:
     size = f.get("filesize") or f.get("filesize_approx")
@@ -263,18 +292,34 @@ def probe(url: str, settings, use_cache: bool = True, proxy: str = "") -> dict:
     logger = _Logger()
     opts = _base_options(settings, logger, proxy)
     opts.update({"skip_download": True, "extract_flat": "in_playlist", "playlistend": 300})
-    try:
+
+    def extract(o):
         with _cookie_file(url) as cookie_path:
             if cookie_path:
-                opts["cookiefile"] = cookie_path
-                opts.pop("cookiesfrombrowser", None)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+                o = {**o, "cookiefile": cookie_path}
+                o.pop("cookiesfrombrowser", None)
+            with yt_dlp.YoutubeDL(o) as ydl:
+                return ydl.extract_info(url, download=False)
+    try:
+        info = extract(opts)
     except Exception as e:  # noqa: BLE001
         code, msg = classify_error(logger.errors[-1] if logger.errors else str(e))
-        err = DownloadError(msg)
-        err.code = code
-        raise err from e
+        alt = _without_settings_cookies(opts, settings, url) if code in _RETRY_WITHOUT_COOKIES else None
+        if alt is None:
+            err = DownloadError(msg)
+            err.code = code
+            raise err from e
+        # O login do navegador (Configurações › Vídeos) falhou ou foi recusado: tenta sem ele, como um visitante
+        log.warning("análise com o login do navegador falhou (%s): tentando sem ele", code)
+        logger = _Logger()
+        alt["logger"] = logger
+        try:
+            info = extract(alt)
+        except Exception as e2:  # noqa: BLE001
+            code2, msg2 = classify_error(logger.errors[-1] if logger.errors else str(e2))
+            err = DownloadError(msg if code2 in ("login", "botcheck") and code == "cookies" else msg2)
+            err.code = code if code2 in ("login", "botcheck") and code == "cookies" else code2
+            raise err from e2
     if not info:
         err = DownloadError("Nenhum vídeo foi encontrado neste link.")
         err.code = "novideo"
@@ -446,21 +491,42 @@ class VideoDownloader:
         tmp.mkdir(parents=True, exist_ok=True)
         logger = _Logger()
         self.item.detail = "Analisando link…"
-        try:
-            opts = self._options(tmp, logger)
+        def fetch(o):
             with _cookie_file(self.item.url) as cookie_path:
                 if cookie_path:
-                    opts["cookiefile"] = cookie_path
-                    opts.pop("cookiesfrombrowser", None)
-                with yt_dlp.YoutubeDL(opts) as ydl:
+                    o = {**o, "cookiefile": cookie_path}
+                    o.pop("cookiesfrombrowser", None)
+                with yt_dlp.YoutubeDL(o) as ydl:
                     ydl.download([self.item.url])
+        opts = None
+        try:
+            opts = self._options(tmp, logger)
+            fetch(opts)
         except Exception as e:  # noqa: BLE001
             if self.stop.is_set():
                 raise DownloadStopped() from e
             code, msg = classify_error(logger.errors[-1] if logger.errors else str(e))
-            err = DownloadError(msg)
-            err.code = code
-            raise err from e
+            alt = (_without_settings_cookies(opts, self.settings, self.item.url)
+                   if opts and code in _RETRY_WITHOUT_COOKIES and not self.final else None)
+            if alt is None:
+                err = DownloadError(msg)
+                err.code = code
+                raise err from e
+            # o login do navegador falhou: baixa sem ele (vídeos públicos não precisam)
+            log.warning("download com o login do navegador falhou (%s): tentando sem ele", code)
+            self.item.detail = "Tentando sem o login do navegador…"
+            logger = _Logger()
+            alt["logger"] = logger
+            try:
+                fetch(alt)
+            except Exception as e2:  # noqa: BLE001
+                if self.stop.is_set():
+                    raise DownloadStopped() from e2
+                code2, msg2 = classify_error(logger.errors[-1] if logger.errors else str(e2))
+                keep = code == "cookies" and code2 in ("login", "botcheck")
+                err = DownloadError(msg if keep else msg2)
+                err.code = code if keep else code2
+                raise err from e2
         if self.stop.is_set():
             raise DownloadStopped()
 

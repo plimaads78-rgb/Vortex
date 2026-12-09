@@ -1023,10 +1023,11 @@
     function renderError(res) {
       const unpaired = res.code === "unpaired", offline = res.code === "offline", nopost = res.code === "nopost";
       const title = unpaired ? "Conecte a extensão ao Vortex" : offline ? "O Vortex está fechado" : nopost ? "Abra o post do vídeo"
-        : res.code === "stale" ? "Extensão atualizada" : res.code === "login" ? "Este post pede login" : "Vídeo não reconhecido";
+        : res.code === "stale" ? "Extensão atualizada" : res.code === "login" ? "Este post pede login"
+        : res.code === "cookies" ? "Login do navegador indisponível" : res.code === "botcheck" ? "Verificação do YouTube" : "Vídeo não reconhecido";
       panel.innerHTML = `<div class="head"><div class="t"><b>${title}</b></div><button class="x" data-x aria-label="Fechar">×</button></div>
         <div class="err">${esc(unpaired ? "Clique em Conectar e aprove na janela do Vortex." : offline ? "Abra o Vortex e tente de novo." : res.error || "Não encontrei um vídeo nesta página.")}</div>
-        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline || nopost || res.code === "stale" || res.code === "login" ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
+        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline || nopost || ["stale", "login", "cookies", "botcheck"].includes(res.code) ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
       place();
     }
 

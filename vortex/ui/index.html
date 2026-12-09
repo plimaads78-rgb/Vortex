@@ -50,7 +50,8 @@
       </div>
       <button class="btn sm icon" id="open-view" type="button" aria-label="Exibição da lista" title="Exibição: densidade, miniatura e colunas"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/></svg></button>
     </div>
-    <div class="list" id="list" role="listbox" aria-label="Downloads" tabindex="0"></div>
+    <div class="selbar" id="selbar" role="toolbar" aria-label="Ações para os selecionados" hidden></div>
+    <div class="list" id="list" role="listbox" aria-label="Downloads" aria-multiselectable="true" tabindex="0"></div>
   </main>
 
   <aside class="drawer" id="drawer" aria-label="Detalhes do download"><div class="drawer-grip" id="drawer-grip" title="Arraste para redimensionar" aria-hidden="true"></div><div class="drawer-in" id="drawer-in"></div></aside>

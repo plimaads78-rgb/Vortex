@@ -1,5 +1,27 @@
 # Registro de mudanças
 
+## 1.4.0 — 09/12/2026
+
+**Player**
+- Player próprio, no visual do Vortex, nos detalhes e no modo cinema: anterior e próximo da lista, voltar e avançar
+  10 s, velocidade de 0,25× a 2×, volume, repetir e "ao terminar, tocar o próximo". A barra mostra o tempo ao passar o
+  mouse, e os controles somem sozinhos enquanto o vídeo toca.
+- Tela cheia de verdade: a janela inteira, sem a barra de título do Windows. Sair pelo botão **Sair da tela cheia**, pela
+  tecla Esc ou F; **Fechar player** fecha só o vídeo (antes, o único X visível era o de fechar o programa).
+- Atalhos: Espaço ou K (tocar/pausar), ← → (5 s), J e L (10 s), ↑ ↓ (volume no cinema), M (som), F (tela cheia),
+  C (cinema), Shift+N e Shift+P (próximo e anterior), < e > (velocidade).
+
+**Seleção de vários downloads**
+- Caixinha em cada item, Ctrl+clique, Shift+clique (intervalo) e Ctrl+A (todos da lista à vista).
+- Barra de ações para os selecionados: iniciar, pausar, baixar de novo, copiar os links e excluir (só da lista ou
+  apagando também os arquivos). Delete exclui; Esc limpa a seleção.
+
+**Correção**
+- YouTube: quando o "Login do navegador (cookies)" estava escolhido em Configurações › Vídeos e o Vortex não conseguia
+  lê-lo (com o navegador aberto, o Windows bloqueia o arquivo; o Chrome também protege os cookies), o vídeo falhava como
+  se pedisse login ou fosse privado. Agora o Vortex tenta de novo sem o login do navegador e, se ainda assim não der,
+  explica o motivo real. A verificação anti-robô do YouTube também ganhou uma mensagem própria.
+
 ## 1.3.0 — 09/12/2026
 
 **Redes sociais**

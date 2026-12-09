@@ -196,15 +196,21 @@ class Api:
         return {"browsers": found, "manual": {"chromium": str(dirs["chromium"]), "firefox": str(dirs["firefox"]),
                                                "xpi": str(dirs["xpi_firefox"]), "xpi_tor": str(dirs["xpi_tor"])}}
 
-    def browsers_install(self, key, launch=True):
+    def browsers_install(self, key, launch=True, profile_id=None):
         from . import browsers
         info = next((b for b in browsers.detect(self._s) if b["key"] == key and b.get("found")), None)
         if not info:
             return {"ok": False, "error": "Navegador não encontrado."}
         self._s.set("browsers_asked", True)
         if info["family"] == "chromium":
-            res = browsers.open_chromium(info)
-            self.copy_text(res["path"])
+            prof = None
+            if profile_id is not None:
+                prof = next((p for p in info.get("profiles") or [] if p["id"] == profile_id), None)
+                if prof is None:
+                    return {"ok": False, "error": "Esse perfil não foi encontrado. Atualize a lista."}
+            res = browsers.open_chromium(info, prof)
+            if res.get("ok"):
+                self.copy_text(res["path"])
             return res
         if not info.get("auto"):
             return {"ok": False, "code": "signed", "error": "O Firefox comum só aceita extensões assinadas pela Mozilla."}

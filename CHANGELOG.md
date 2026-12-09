@@ -1,5 +1,28 @@
 # Registro de mudanças
 
+## 1.5.0 — não publicada
+
+**Instagram**
+- Stories, destaques, reels e vídeos de posts agora são lidos pela mesma API que o próprio Instagram usa na página,
+  com os mesmos cabeçalhos do site. Se ela recusar, o Vortex usa os dados que o Instagram embute na página ao abrir o
+  post ou o story; no story, ainda salva a mídia que está na tela. Vídeos vêm na maior qualidade entregue.
+- O "Vídeo não reconhecido / indisponível" em reels e vídeos de posts deixa de acontecer quando a API responde: o
+  yt-dlp fica só de reserva.
+- Quando o Instagram recusa, o aviso mostra o diagnóstico (qual etapa e a resposta, por exemplo "429 Please wait a few
+  minutes"), para saber se é bloqueio temporário, login ou mudança do site.
+
+**Extensão em cada perfil do navegador**
+- Em "Onde usar o Vortex", os navegadores baseados no Chrome mostram cada perfil (inclusive os perfis do Opera e do
+  Opera GX), qual está aberto agora e a situação da extensão em cada um: instalada, desativada, versão antiga ou não
+  instalada.
+- "Instalar" abre a página de extensões direto naquele perfil, com o caminho já copiado: é só "Carregar sem
+  compactação", Ctrl+V e Enter. A lista se atualiza sozinha quando a instalação aparece.
+
+**Interface**
+- "Limpar concluídos" pede confirmação.
+- Uma só área para começar um download: sem downloads ativos, fica só o botão do painel "Pronto"; com downloads, o
+  botão volta ao topo.
+
 ## 1.4.0 — 09/12/2026
 
 **Player**

@@ -169,15 +169,50 @@
     return o !== u && await loads(o) ? o : u.replace(/\/\d+x\d*\//, "/736x/");
   }
 
-  /* --- Instagram: API da própria página (sessão do navegador) */
+  /* --- Instagram: a API que a própria página usa (com a sessão do navegador), com reservas
+     1) API (/api/v1/…) com os mesmos cabeçalhos do site; 2) ?__a=1; 3) os dados que o Instagram embute na página
+     ao abrir um post ou story diretamente; 4) a mídia que está na tela. Cada falha fica no diagnóstico do aviso. */
   const IG_APP = "936619743392459";
   const igCache = new Map();
-  async function igJson(path) {
-    const r = await pageFetch(new URL(path, "https://www.instagram.com/").href,
-      { credentials: "include", headers: { "X-IG-App-ID": IG_APP, "X-Requested-With": "XMLHttpRequest", Accept: "application/json" } });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+  function igHeaders() {
+    const csrf = (/(?:^|;\s*)csrftoken=([^;]+)/.exec(document.cookie) || [])[1] || "";
+    let claim = "0";
+    try { claim = sessionStorage.getItem("www-claim-v2") || "0"; } catch { /* */ }
+    const h = { "X-IG-App-ID": IG_APP, "X-ASBD-ID": "129477", "X-IG-WWW-Claim": claim, "X-Requested-With": "XMLHttpRequest", Accept: "*/*" };
+    if (csrf) h["X-CSRFToken"] = decodeURIComponent(csrf);
+    return h;
   }
+  async function igJson(path) {
+    const r = await pageFetch(new URL(path, location.origin).href, { credentials: "include", headers: igHeaders() });
+    let j = null;
+    try { j = await r.json(); } catch { /* veio HTML: login, bloqueio ou erro */ }
+    if (!r.ok || !j || j.status === "fail") {
+      const why = (j && (j.message || j.error_type)) || (!j ? "sem JSON" : "");
+      const e = new Error(`${path.split("?")[0].replace(/\d{6,}/g, "…")} ${r.status}${why ? ` ${String(why).slice(0, 50)}` : ""}`);
+      e.status = r.status;
+      throw e;
+    }
+    return j;
+  }
+  // dados que o Instagram embute na página (vale ao abrir um post/story diretamente, inclusive com a API recusando)
+  function igPageObjects(test) {
+    const out = [];
+    for (const s of document.querySelectorAll('script[type="application/json"]')) {
+      const t = s.textContent || "";
+      if (t.length > 8e6 || !/image_versions2|video_versions/.test(t)) continue;
+      let root;
+      try { root = JSON.parse(t); } catch { continue; }
+      const stack = [root];
+      for (let n = 0; stack.length && n < 300000; n++) {
+        const o = stack.pop();
+        if (!o || typeof o !== "object") continue;
+        if (test(o)) { out.push(o); continue; }
+        for (const k in o) { const v = o[k]; if (v && typeof v === "object") stack.push(v); }
+      }
+    }
+    return out;
+  }
+  const igFail = (what, diag) => { const e = new Error(what); e.diag = diag.filter(Boolean).join(" · "); return e; };
   function igMediaId(code) {   // código do link (/p/CODIGO/) → número da mídia
     const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let id = 0n;
@@ -213,13 +248,20 @@
     if (igCache.has(code)) return igCache.get(code);
     const job = (async () => {
       let it = null;
+      const diag = [];
       const id = igMediaId(code);
-      if (id) { try { it = (await igJson(`/api/v1/media/${id}/info/`)).items?.[0] || null; } catch { /* tenta o outro caminho */ } }
+      if (id) { try { it = (await igJson(`/api/v1/media/${id}/info/`)).items?.[0] || null; } catch (e) { diag.push(e.message); } }
       if (!it) {
-        const j = await igJson(`/p/${code}/?__a=1&__d=dis`);
-        it = j.items?.[0] || (j.graphql?.shortcode_media ? igFromGraphql(j.graphql.shortcode_media) : null);
+        try {
+          const j = await igJson(`/p/${code}/?__a=1&__d=dis`);
+          it = j.items?.[0] || (j.graphql?.shortcode_media ? igFromGraphql(j.graphql.shortcode_media) : null);
+        } catch (e) { diag.push(e.message); }
       }
-      if (!it) throw new Error("api");
+      if (!it) {
+        it = igPageObjects((o) => o.code === code && !!(o.image_versions2 || o.video_versions || o.carousel_media))[0] || null;
+        if (!it) diag.push("página sem os dados do post");
+      }
+      if (!it) throw igFail("post", diag);
       return { post: { url, author: it.user?.username || "", authorName: it.user?.full_name || "", text: it.caption?.text || "", id: code, kind: "post" },
         items: numbered(igParse(it)) };
     })();
@@ -237,12 +279,24 @@
   async function igStory() {
     const ref = igStoryRef();
     if (!ref) throw new Error("story");
-    let reelId = ref.highlight ? `highlight:${ref.highlight}` : "";
-    if (!reelId) reelId = String((await igJson(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(ref.user)}`)).data?.user?.id || "");
-    if (!reelId) throw new Error("story");
-    const j = await igJson(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(reelId)}`);
-    const reel = (j.reels && j.reels[reelId]) || (j.reels_media || [])[0];
-    if (!reel || !reel.items?.length) throw new Error("story");
+    const diag = [];
+    let reel = null;
+    try {
+      let reelId = ref.highlight ? `highlight:${ref.highlight}` : "";
+      if (!reelId) reelId = String((await igJson(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(ref.user)}`)).data?.user?.id || "");
+      if (!reelId) diag.push("perfil sem id");
+      else {
+        const j = await igJson(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(reelId)}`);
+        reel = (j.reels && j.reels[reelId]) || (j.reels_media || [])[0] || null;
+        if (!reel || !reel.items?.length) { diag.push("story sem itens na API"); reel = null; }
+      }
+    } catch (e) { diag.push(e.message); }
+    if (!reel) {
+      const has = (i) => i && (i.image_versions2 || i.video_versions);
+      reel = igPageObjects((o) => Array.isArray(o.items) && o.items.some(has) && (!ref.pk || o.items.some((i) => String(i.pk || "").split("_")[0] === ref.pk)))[0] || null;
+      if (!reel) diag.push("página sem os dados do story");
+    }
+    if (!reel) throw igFail("story", diag);
     const items = numbered(reel.items.flatMap((it) => igParse(it)));
     const day = (ts) => { const d = ts ? new Date(ts * 1000) : new Date(); return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`; };
     const last = items[items.length - 1];
@@ -358,13 +412,22 @@
   /* Todas as mídias do post a que a mídia pertence: { post, items, current } */
   async function collectPost(target) {
     if (igStoryRef()) {
-      const r = await igStory();
-      if (r.current < 0) r.current = matchTarget(r.items, target);
-      return r;
+      try {
+        const r = await igStory();
+        if (r.current < 0) r.current = matchTarget(r.items, target);
+        return r;
+      } catch (e) {
+        const own = target ? mediaItem(target, location.href) : null;   // reserva: a mídia que está na tela
+        if (!own || own.via !== "http") throw e;
+        const ref = igStoryRef();
+        return { post: { url: location.origin + location.pathname, author: ref.user || "", text: ref.highlight ? "Destaque" : "Story",
+          id: ref.pk || ref.highlight || "", kind: ref.highlight ? "highlight" : "story" }, items: numbered([own]), current: 0, partial: e.diag || e.message };
+      }
     }
     const { url, box } = postOf(target);
+    let igDiag = "";
     if (NET === "instagram" && url) {
-      try { const r = await igPost(url); return { ...r, current: matchTarget(r.items, target) }; } catch { /* usa a página */ }
+      try { const r = await igPost(url); return { ...r, current: matchTarget(r.items, target) }; } catch (e) { igDiag = e.diag || e.message; }
     }
     if (NET === "x" && url && box) {
       const r = xPost(box, url);
@@ -375,7 +438,8 @@
     if (target && !items.some((it) => it.el === target)) { const own = mediaItem(target, url); if (own) items = area ? [...items, own] : [own]; }
     if (NET === "pinterest") for (const it of items) if (it.type === "image") it.url = await pinOriginal(it.url);
     items = numbered(items);
-    return { post: genericMeta(area, url || location.href), items, current: items.findIndex((it) => it.el === target) };
+    if (igDiag && !items.some((i) => i.via === "http")) throw igFail("post", [igDiag]);
+    return { post: genericMeta(area, url || location.href), items, current: items.findIndex((it) => it.el === target), partial: igDiag };
   }
 
 
@@ -576,6 +640,8 @@
         background: rgba(16,16,20,.93); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
         box-shadow: 0 28px 70px rgba(0,0,0,.6); color: #ededf0; font-size: 13px; pointer-events: auto; }
       .lot .cap { color: #b9b9c0; font-size: 12px; line-height: 1.45; max-height: 2.9em; overflow: hidden; }
+      .lot .warn { color: #ffd28a; font-size: 12px; line-height: 1.45; }
+      .diag { display: block; margin-top: 4px; color: #a8a8b0; font: 10.5px/1.45 Consolas, monospace; word-break: break-word; }
       .lot .bar { display: flex; align-items: center; gap: 8px; }
       .lot .bar .chips { flex: 1; }
       .lot .lnk { all: unset; cursor: pointer; color: #ff8a93; font: 700 11.5px "Segoe UI", system-ui, sans-serif; padding: 4px 6px; border-radius: 6px; }
@@ -849,7 +915,7 @@
       if (panelOpen) { closeAll(); return; }
       menuOpen = false; menu.style.display = "none";
       if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
-      if (await useSocial(target)) return socialSave(target);
+      if (await useSocial(target) && (await socialSave(target)) !== false) return;
       const p = await send({ type: "prefs" });
       if (p && p.ok && p.social) social = { ...social, ...p.social };
       if (p && p.ok && p.ask === false) return quickVideo(p);   // sem perguntas: com as escolhas lembradas
@@ -873,10 +939,11 @@
       if (kindOf(t) === "image") return true;
       if (NET !== "instagram") return false;
       if (igStoryRef()) return true;
-      const url = postUrlFor(t);
-      if (!url) return false;
-      try { return (await igPost(url)).items.length > 1; } catch { return false; }
+      return !!postUrlFor(t);   // vídeos do Instagram: pela API da página (o yt-dlp fica de reserva)
     }
+    const igProblem = (why) => `Não consegui ler as mídias ${igStoryRef() ? "deste story" : "deste post"}. `
+      + (NET === "instagram" ? "Abra o post ou o story numa aba própria (clique na data dele) e tente de novo." : "Abra o post e tente de novo.")
+      + (why ? `\nDiagnóstico: ${why}` : "");
     function sendItems(r, items) {
       const batch = items.map(({ key, type, via, url, thumb, ext, index, total, done }) => ({ key, type, via, url, thumb, ext, index, total, force: !!done }));
       return send({ type: "add", payload: { mode: "batch", url: r.post.url || location.href, page: location.href,
@@ -892,14 +959,15 @@
     async function socialSave(t) {
       const mine = t;
       lbl.textContent = "Buscando…";
-      let r = null;
-      try { r = await collectPost(t); } catch { r = null; }
+      let r = null, why = "";
+      try { r = await collectPost(t); } catch (e) { r = null; why = e.diag || e.message || ""; }
       if ((!r || !r.items.length) && kindOf(t) === "image") {
         const own = mediaItem(t, postUrlFor(t));
         if (own) r = { post: genericMeta(null, postUrlFor(t) || location.href), items: numbered([own]), current: 0 };
       }
       if (target === mine) lbl.textContent = labelFor(target);
-      if (!r || !r.items.length) return openLot(null, "Não consegui ler as mídias deste post. Abra o post e tente de novo.");
+      if ((!r || !r.items.length) && kindOf(t) === "video" && !igStoryRef()) return false;   // vídeo: segue pelo caminho de sempre
+      if (!r || !r.items.length) return openLot(null, igProblem(why));
       const it = r.current >= 0 ? r.items[r.current] : r.items.length === 1 ? r.items[0] : null;
       if (!it) return openLot(r);                    // não deu para saber qual delas: escolha na prévia
       const res = await sendItems(r, [it]);
@@ -918,16 +986,16 @@
       const mine = target;
       closeAll(); panelOpen = true; lotOpen = true; lotEl.style.display = "flex";
       if (problem) {
-        lotEl.innerHTML = `<div class="head"><div class="t"><b>Mídias do post</b></div><button class="x" data-x aria-label="Fechar">×</button></div><div class="err">${esc(problem)}</div>`;
+        lotEl.innerHTML = `<div class="head"><div class="t"><b>Mídias do post</b></div><button class="x" data-x aria-label="Fechar">×</button></div><div class="err">${esc(problem).replace(/\n/g, '<br><span class="diag">')}${/\n/.test(problem) ? "</span>" : ""}</div>`;
         return placeLot();
       }
       lotEl.innerHTML = `<div class="head"><div class="t"><b>Lendo o post…</b><span>Buscando todas as mídias</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
         <div class="skel" style="width:90%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:80%"></div>`;
       placeLot();
-      let r = known;
-      if (!r) { try { r = await collectPost(mine); } catch { r = null; } }
+      let r = known, why = "";
+      if (!r) { try { r = await collectPost(mine); } catch (e) { r = null; why = e.diag || e.message || ""; } }
       if (!lotOpen) return;
-      if (!r || !r.items.length) return openLot(null, "Não encontrei mídias neste post. Abra o post (clique na data dele) e tente de novo.");
+      if (!r || !r.items.length) return openLot(null, igProblem(why));
       const chk = await send({ type: "check", keys: r.items.map((i) => i.key) });
       if (!lotOpen) return;
       const done = new Set((chk && chk.done) || []);
@@ -954,6 +1022,7 @@
       const where = NET_NAME ? `Salva em ${NET_NAME} › ${[nImg && "Imagens", nVid && "Vídeos"].filter(Boolean).join(" e ")}` : "";
       lotEl.innerHTML = `<div class="head"><div class="t"><b>${esc(who)}</b><span>${esc(`${kind} · ${counts}`)}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
         ${r.post.text && r.post.kind === "post" ? `<div class="cap">${esc(r.post.text.slice(0, 220))}</div>` : ""}
+        ${r.partial && NET === "instagram" ? `<div class="warn">O Instagram não entregou a lista completa; aqui está a mídia que está na tela.<span class="diag">Diagnóstico: ${esc(r.partial)}</span></div>` : ""}
         <div class="bar"><div class="chips">${(nImg && nVid ? [["all", "Tudo"], ["image", `Imagens · ${nImg}`], ["video", `Vídeos · ${nVid}`]] : [])
           .map(([k, l]) => `<button class="chip ${k === filter ? "on" : ""}" type="button" data-f="${k}">${l}</button>`).join("")}</div>
           <button class="lnk" type="button" data-all>${shown.length && shown.every((i) => i.sel) ? "Desmarcar todas" : "Marcar todas"}</button></div>
@@ -998,7 +1067,7 @@
       e.preventDefault(); e.stopPropagation();
       closeAll(); show(t);
       if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
-      if (await useSocial(t)) return socialSave(t);
+      if (await useSocial(t) && (await socialSave(t)) !== false) return;
       quickVideo();
     }, true);
 

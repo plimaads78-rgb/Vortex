@@ -206,6 +206,7 @@ function renderHero() {
   if (key !== S.heroKey) {
     S.heroKey = key; hero.classList.toggle("idle", !it);
     hero.innerHTML = it ? heroActiveHTML(it) : heroIdleHTML();
+    $("#open-add").hidden = !it;   // sem downloads ativos, o painel já tem o "Novo download" (fica só ele)
   }
   if (!it) return;
   const [v, u] = speedParts(it.speed);
@@ -1088,6 +1089,20 @@ async function act(action, id, el) {
 // Pelo Python: assim o Vortex sabe que foi ele quem copiou e não oferece o próprio link de volta.
 async function copy(text) { const ok = await call("copy_text", text); if (!ok) { try { await navigator.clipboard.writeText(text); } catch { /* sem acesso */ } } }
 
+/* "Limpar concluídos": pede confirmação (os arquivos baixados ficam no computador). */
+function confirmClearDone() {
+  const done = S.items.filter((i) => i.status === "completed");
+  if (!done.length) return;
+  const m = modal(`<div class="modal-head"><h2>Limpar ${done.length > 1 ? `${done.length} downloads concluídos` : "o download concluído"}?</h2></div>
+    <div class="modal-body"><div>${done.length > 1 ? "Eles saem" : "Ele sai"} da lista. Os arquivos continuam no computador, nas pastas de sempre.</div></div>
+    <div class="modal-foot"><span class="grow"></span><button class="btn ghost" data-x="cancel">Cancelar</button>
+    <button class="btn primary" data-x="ok">Limpar da lista</button></div>`);
+  m.el.querySelector('[data-x="ok"]')?.focus();
+  m.el.addEventListener("click", async (e) => {
+    const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
+    m.close(); if (x === "ok") await call("clear_completed");
+  });
+}
 function confirmRemove(ids) {
   const items = ids.map((i) => S.byId.get(i)).filter(Boolean); if (!items.length) return;
   const anyFile = items.some((i) => i.path);
@@ -1455,7 +1470,7 @@ function openPalette() {
   const ACTIONS = [
     ["Novo download", "Ctrl N", () => openAdd()], ["Pausar tudo", "", () => call("pause_all")], ["Retomar tudo", "", () => call("start_all")],
     ["Abrir configurações", "", () => openSettings()], ["Agendador", "", () => openSettings("agenda")], ["Alternar limite de velocidade", "", () => call("toggle_limit")],
-    ["Abrir pasta de downloads", "", () => call("open_downloads")], ["Limpar concluídos da lista", "", () => call("clear_completed")],
+    ["Abrir pasta de downloads", "", () => call("open_downloads")], ["Limpar concluídos da lista", "", () => confirmClearDone()],
     ["Instalar nos navegadores", "", () => openBrowsers()], ["Histórico de versões (novidades)", "", () => openHistory()],
     ["Procurar atualização do Vortex", "", async () => { const r = await call("update_check"); if (r && r.ok && !r.newer) toast({ title: "O Vortex está em dia" }); }], ["Verificar atualização do motor de vídeo", "", async () => { const s = await call("engine_check"); toast({ title: s && s.pending ? `Versão ${s.pending} baixada` : "Motor de vídeo em dia", text: s && s.pending ? "Reabra o Vortex para usar." : (s && s.error) || "" }); }],
   ];
@@ -1711,8 +1726,9 @@ const B_LETTER = { chrome: "C", edge: "E", brave: "B", opera: "O", operagx: "GX"
 async function openBrowsers(focus = "") {
   if (S.browsersModal) return;
   const m = modal(`<div class="modal-head"><h2>Onde você quer usar o Vortex?</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
-    <div class="modal-body"><div class="dim" style="font-size:12.5px">Marque os navegadores. No Tor Browser e no Firefox ESR o Vortex instala e conecta sozinho;
-      nos baseados no Chrome ele abre a página de extensões, a pasta e copia o caminho — falta só você colar.</div>
+    <div class="modal-body"><div class="dim" style="font-size:12.5px">No Tor Browser e no Firefox ESR o Vortex instala e conecta sozinho. Nos baseados no Chrome
+      (Chrome, Edge, Brave, Opera, Vivaldi) cada perfil é instalado à parte: o Vortex abre as extensões no perfil certo e já copia o caminho — o
+      navegador exige que o último clique seja seu.</div>
       <div class="blist" id="blist"><div class="skeleton" style="height:56px"></div><div class="skeleton" style="height:56px"></div></div>
       <details class="manual"><summary>Instalar manualmente (modo do desenvolvedor)</summary><div id="bmanual"></div></details></div>
     <div class="modal-foot"><button class="btn ghost" data-x="close">Agora não</button><span class="grow"></span><button class="btn primary" data-x="go">Instalar nos marcados</button></div>`, { cls: "wide", onClose: () => { S.browsersModal = null; call("browsers_done"); } });
@@ -1731,9 +1747,20 @@ async function openBrowsers(focus = "") {
         : b.found && (b.family === "chromium" || b.auto) ? `<button class="btn sm ${b.paired ? "" : "primary"}" data-one="${b.key}">${b.paired ? "Reinstalar" : "Instalar"}</button>` : "";
       const can = b.found && (b.family === "chromium" || b.auto);
       if (!picked.has(b.key)) picked.set(b.key, can && !b.paired && (!focus || focus === b.key));
-      return `<label class="brow ${focus === b.key ? "focus" : ""}"><input type="checkbox" data-k="${b.key}" ${can && picked.get(b.key) ? "checked" : ""} ${can ? "" : "disabled"}>
-        <span class="blogo b-${b.key}">${B_LETTER[b.key] || "?"}</span><span class="bt"><b>${esc(b.name)}</b><span class="bnote ${r && !r.ok ? "err" : ""}">${note}</span></span>
-        <span class="bbadge ${cls}">${label}</span>${btn}</label>`;
+      const profs = b.family === "chromium" && (b.profiles || []).length ? b.profiles : null;
+      const row = `<label class="brow ${focus === b.key ? "focus" : ""}"><input type="checkbox" data-k="${b.key}" ${can && picked.get(b.key) ? "checked" : ""} ${can ? "" : "disabled"}>
+        <span class="blogo b-${b.key}">${B_LETTER[b.key] || "?"}</span><span class="bt"><b>${esc(b.name)}</b><span class="bnote ${r && !r.ok ? "err" : ""}">${profs && !r ? `${profs.length} ${profs.length === 1 ? "perfil" : "perfis"} · ${profs.filter((p) => p.ext === "installed").length} com o Vortex` : note}</span></span>
+        <span class="bbadge ${cls}">${label}</span>${profs ? "" : btn}</label>`;
+      if (!profs) return row;
+      const ST = { installed: ["Instalada", "ok"], disabled: ["Desativada", "warn"], old: ["Versão antiga", "warn"], "": ["Não instalada", ""] };
+      const ACT = { installed: "Reinstalar", disabled: "Ativar", old: "Atualizar", "": "Instalar" };
+      return row + `<div class="bprofs">${profs.map((p) => {
+        const [sl, sc] = ST[p.ext] || ST[""]; const k = `${b.key}|${p.id}`;
+        return `<div class="bprof"><span class="pdot ${p.open ? "on" : ""}" title="${p.open ? "Aberto agora" : ""}"></span>
+          <span class="pn"><b>${esc(p.name)}</b>${p.open ? `<span class="pchip">aberto agora</span>` : ""}${profNote[k] ? `<span class="pnote">${profNote[k]}</span>` : ""}</span>
+          <span class="bbadge ${sc}">${sl}</span>
+          <button class="btn sm ${p.ext === "installed" ? "" : "primary"}" type="button" data-prof="${esc(k)}">${ACT[p.ext] || "Instalar"}</button></div>`;
+      }).join("")}</div>`;
     }).join("");
     const M = data.manual;
     $("#bmanual", m.el).innerHTML = `
@@ -1746,6 +1773,10 @@ async function openBrowsers(focus = "") {
         <div class="with-btn"><div class="code">${esc(M.firefox)}</div><button class="btn sm" data-copy="${esc(M.firefox)}">Copiar</button><button class="btn sm" data-open="${esc(M.firefox)}">Abrir pasta</button></div></div>`;
   };
   const load = async () => { data = await call("browsers_list"); if (data) draw(); };
+  // depois de abrir as extensões de um perfil, a lista se atualiza sozinha até a instalação aparecer
+  let watch = 0;
+  const watchInstall = () => { if (watch) return; let n = 0; watch = setInterval(async () => { if (m.closed || ++n > 45) { clearInterval(watch); watch = 0; return; } await load(); }, 4000); };
+  const profNote = {};
   m.el.addEventListener("change", (e) => { const k = e.target.dataset && e.target.dataset.k; if (k && e.target.closest("#blist")) picked.set(k, e.target.checked); });
   const install = async (key) => {
     const r = await call("browsers_install", key, true); result[key] = r || { ok: false };
@@ -1759,6 +1790,18 @@ async function openBrowsers(focus = "") {
     if (t.dataset.open) { e.preventDefault(); return call("open_path", t.dataset.open); }
     if (t.dataset.pick) { e.preventDefault(); const r = await call("browsers_pick_tor"); if (r && !r.ok && r.error) toast({ kind: "err", title: "Pasta errada", text: r.error }); return load(); }
     if (t.dataset.one) { e.preventDefault(); t.disabled = true; t.textContent = "Instalando…"; return install(t.dataset.one); }
+    if (t.dataset.prof) {
+      e.preventDefault();
+      const [key, ...rest] = t.dataset.prof.split("|"); const pid = rest.join("|");
+      const b = data.browsers.find((x) => x.key === key); const p = b && (b.profiles || []).find((x) => x.id === pid);
+      t.disabled = true; t.textContent = "Abrindo…";
+      const r = await call("browsers_install", key, true, pid);
+      profNote[t.dataset.prof] = !r || !r.ok ? esc((r && r.error) || "Não consegui abrir o navegador.")
+        : p && p.ext === "disabled" ? "Na página que abriu, ligue a chave do <b>Vortex</b>."
+        : `${p && p.ext === "old" ? "Remova o <b>Vortex</b> antigo e, " : "Na página que abriu, "}ative o <b>Modo do desenvolvedor</b> (só na 1ª vez), clique em <b>Carregar sem compactação</b>, aperte <kbd>Ctrl V</kbd> e <kbd>Enter</kbd>.`;
+      watchInstall();
+      return load();
+    }
     if (t.dataset.x === "go") {
       const keys = $$("[data-k]:checked", m.el).map((c) => c.dataset.k);
       if (!keys.length) return toast({ title: "Marque pelo menos um navegador" });
@@ -1802,7 +1845,7 @@ function bindStatic() {
   $("#open-settings").addEventListener("click", () => openSettings());
   $("#open-schedule").addEventListener("click", () => openSettings("agenda"));
   $("#toggle-all").addEventListener("click", (e) => call(e.currentTarget.dataset.mode === "pause" ? "pause_all" : "start_all"));
-  $("#clear-done").addEventListener("click", () => call("clear_completed"));
+  $("#clear-done").addEventListener("click", () => confirmClearDone());
   $("#sb-limit").addEventListener("click", () => call("toggle_limit"));
   $("#sb-folder").addEventListener("click", () => call("open_downloads"));
   $("#conn").addEventListener("click", () => openBrowsers());

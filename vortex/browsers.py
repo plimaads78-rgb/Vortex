@@ -34,6 +34,15 @@ CHROMIUM = [
     ("operagx", "Opera GX", [r"Programs\Opera GX\opera.exe", r"Opera GX\opera.exe"], "opera://extensions"),
     ("vivaldi", "Vivaldi", [r"Vivaldi\Application\vivaldi.exe"], "vivaldi://extensions"),
 ]
+# pasta de dados (perfis) de cada navegador baseado no Chromium: (variável de ambiente, caminho)
+USER_DATA = {
+    "chrome": ("LOCALAPPDATA", r"Google\Chrome\User Data"),
+    "edge": ("LOCALAPPDATA", r"Microsoft\Edge\User Data"),
+    "brave": ("LOCALAPPDATA", r"BraveSoftware\Brave-Browser\User Data"),
+    "vivaldi": ("LOCALAPPDATA", r"Vivaldi\User Data"),
+    "opera": ("APPDATA", r"Opera Software\Opera Stable"),
+    "operagx": ("APPDATA", r"Opera Software\Opera GX Stable"),
+}
 FIREFOXES = [
     ("firefox", "Mozilla Firefox", "Mozilla Firefox"),
     ("firefoxdev", "Firefox Developer Edition", "Firefox Developer Edition"),
@@ -137,6 +146,91 @@ def _installed_xpi(profile: Path | None, ext_id: str) -> bool:
     return bool(profile) and (profile / "extensions" / f"{ext_id}.xpi").exists()
 
 
+# ------------------------------------------------------------------ perfis dos navegadores Chromium
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _same_path(a: str, b: Path) -> bool:
+    try:
+        return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+    except (TypeError, ValueError):
+        return False
+
+
+def extension_state(profile_dir: Path, ext_folder: Path) -> str:
+    """Situação da extensão do Vortex num perfil (só leitura das preferências do navegador):
+    "installed", "disabled", "old" (instalada de outra pasta, ex.: versão antiga) ou "" (não instalada)."""
+    other = False
+    for name in ("Secure Preferences", "Preferences"):
+        settings = ((_read_json(profile_dir / name).get("extensions") or {}).get("settings") or {})
+        for entry in settings.values():
+            if not isinstance(entry, dict):
+                continue
+            path = str(entry.get("path") or "")
+            if not path:
+                continue
+            if _same_path(path, ext_folder):
+                reasons = entry.get("disable_reasons")
+                return "disabled" if (reasons and reasons != [0]) or entry.get("state") == 0 else "installed"
+            manifest_name = str((entry.get("manifest") or {}).get("name") or "")
+            if "vortex" in path.lower() or manifest_name.lower().startswith("vortex"):
+                other = True
+    return "old" if other else ""
+
+
+def _side_profile_name(folder: Path, n: int) -> str:
+    for f in folder.glob("*_sideprofile.json"):
+        data = _read_json(f)
+        for k in ("name", "profile_name", "title", "display_name"):
+            if isinstance(data.get(k), str) and data[k].strip():
+                return data[k].strip()
+    return f"Perfil {n}"
+
+
+def chromium_profiles(key: str, ext_folder: Path | None = None) -> list[dict]:
+    """Perfis de um navegador Chromium, com a situação da extensão em cada um.
+
+    Chrome, Edge, Brave e Vivaldi: "Local State" › profile.info_cache, aberto com --profile-directory.
+    Opera e Opera GX: o perfil principal e os perfis extras em _side_profiles, abertos com --side-profile-name."""
+    if key not in USER_DATA:
+        return []
+    env, rel = USER_DATA[key]
+    root = Path(os.environ.get(env) or "") / rel
+    if not root.is_dir():
+        return []
+    ext_folder = ext_folder or extension_dirs()["chromium"]
+    out = []
+
+    def add(pid: str, name: str, folder: Path, args: list, is_open=None, last=False):
+        if (folder / "Preferences").exists() or (folder / "Secure Preferences").exists():
+            out.append({"id": pid, "name": name, "args": args, "open": is_open, "last": last,
+                        "ext": extension_state(folder, ext_folder)})
+
+    state = (_read_json(root / "Local State").get("profile") or {})
+    if key.startswith("opera"):
+        main = root / "Default" if (root / "Default" / "Preferences").exists() else root
+        add("", "Perfil principal", main, [], last=True)
+        for base in {main / "_side_profiles", root / "_side_profiles"}:
+            if base.is_dir():
+                for n, d in enumerate(sorted(p for p in base.iterdir() if p.is_dir()), start=2):
+                    add(d.name, _side_profile_name(d, n), d, [f"--side-profile-name={d.name}", "--with-feature:side-profiles"])
+    else:
+        cache = state.get("info_cache") or {}
+        active = set(state.get("last_active_profiles") or [])
+        last_used = state.get("last_used") or ""
+        for pid, meta in cache.items():
+            name = str((meta or {}).get("name") or (meta or {}).get("shortcut_name") or pid)
+            add(pid, name, root / pid, [f"--profile-directory={pid}"], pid in active, pid == last_used)
+        if not out:
+            add("Default", "Padrão", root / "Default", ["--profile-directory=Default"])
+    out.sort(key=lambda p: (not p["open"], not p["last"], p["name"].lower()))
+    return out
+
+
 def detect(settings=None) -> list[dict]:
     out = []
     if IS_WIN:
@@ -144,7 +238,7 @@ def detect(settings=None) -> list[dict]:
             exe = next((r / rel for r in _roots() for rel in rels if (r / rel).exists()), None)
             if exe:
                 out.append({"key": key, "name": name, "family": "chromium", "exe": str(exe), "page": page,
-                            "auto": False, "found": True})
+                            "auto": False, "found": True, "profiles": chromium_profiles(key)})
         for key, name, folder in FIREFOXES:
             exe = next((r / folder / "firefox.exe" for r in _roots() if (r / folder / "firefox.exe").exists()), None)
             if exe:
@@ -168,16 +262,20 @@ def detect(settings=None) -> list[dict]:
 
 
 # ------------------------------------------------------------------ instalação
-def open_chromium(info: dict) -> dict:
-    """Abre a página de extensões do navegador escolhido, a pasta da extensão e copia o caminho."""
+def open_chromium(info: dict, profile: dict | None = None) -> dict:
+    """Abre a página de extensões do navegador, no perfil escolhido (ou no aberto/mais recente), e devolve o caminho
+    da extensão para colar. O Chromium não deixa programas instalarem extensões fora da loja sozinhos: o
+    "Carregar sem compactação" é do próprio usuário."""
     folder = extension_dirs()["chromium"]
+    profiles = info.get("profiles") or []
+    prof = profile or (profiles[0] if profiles else None)
+    args = list(prof.get("args") or []) if prof else []
     try:
-        subprocess.Popen([info["exe"], info["page"]])
+        subprocess.Popen([info["exe"], *args, info["page"]])
     except OSError as e:
         log.warning("não abriu %s: %s", info.get("name"), e)
-    if IS_WIN and folder.exists():
-        subprocess.Popen(f'explorer "{folder}"')
-    return {"ok": True, "path": str(folder), "page": info["page"]}
+        return {"ok": False, "error": f"Não consegui abrir o {info.get('name')}."}
+    return {"ok": True, "path": str(folder), "page": info["page"], "profile": (prof or {}).get("name", "")}
 
 
 def _write_prefs(profile: Path, prefs: dict):

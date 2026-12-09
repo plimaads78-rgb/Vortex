@@ -46,14 +46,18 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.4.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.5.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },
     browsers_list: () => ok({ browsers: [
       { key: "chrome", name: "Google Chrome", family: "chromium", found: true, paired: true },
-      { key: "edge", name: "Microsoft Edge", family: "chromium", found: true },
-      { key: "operagx", name: "Opera GX", family: "chromium", found: true },
+      { key: "edge", name: "Microsoft Edge", family: "chromium", found: true, profiles: [
+        { id: "Profile 1", name: "Pessoal", args: ["--profile-directory=Profile 1"], open: true, last: true, ext: "disabled" } ] },
+      { key: "opera", name: "Opera", family: "chromium", found: true, profiles: [
+        { id: "", name: "Perfil principal", args: [], open: null, last: true, ext: "installed" },
+        { id: "31303036305F31", name: "Trabalho", args: ["--side-profile-name=31303036305F31"], open: null, ext: "" },
+        { id: "32303036305F32", name: "Compras", args: ["--side-profile-name=32303036305F32"], open: null, ext: "old" } ] },
       { key: "firefox", name: "Mozilla Firefox", family: "firefox", found: true, auto: false },
       { key: "tor", name: "Tor Browser", family: "tor", found: true, auto: true, running: true } ],
       manual: { chromium: "C:\\Program Files\\Vortex\\extension", firefox: "C:\\Program Files\\Vortex\\extension-firefox", xpi: "C:\\Program Files\\Vortex\\extension-firefox.xpi", xpi_tor: "C:\\Program Files\\Vortex\\extension-tor.xpi" } }),

@@ -137,8 +137,10 @@ const IS_TOR = typeof VORTEX_BUILD !== "undefined" && VORTEX_BUILD.browser === "
 
 async function addToVortex(payload) {
   if (IS_TOR) payload.network = "tor";   // o Vortex baixa pela rede Tor (não expõe o IP e abre .onion)
-  if (payload.mode !== "video" && !payload.cookies) payload.cookies = await cookieHeader(payload.url);
-  if (payload.mode === "video") { const jar = await cookieJar(payload.url); if (jar.length) payload.cookieJar = jar; }
+  const batchVideo = payload.mode === "batch" && (payload.batch || []).some((b) => b.via === "video");
+  // lote de mídias de um post: as imagens são links diretos (sem cookies); vídeos pelo yt-dlp usam a sessão do site
+  if (payload.mode !== "video" && payload.mode !== "batch" && !payload.cookies) payload.cookies = await cookieHeader(payload.url);
+  if (payload.mode === "video" || batchVideo) { const jar = await cookieJar(payload.url); if (jar.length) payload.cookieJar = jar; }
   payload.userAgent = navigator.userAgent;
   let res = await vortexCall("/add", payload);
   if (!res.ok && res.code === "unpaired") {
@@ -179,6 +181,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply(res);
       }
       case "add": { prefsCache.at = 0; return reply(await addToVortex(msg.payload)); }
+      case "check": {   // mídias de um post já baixadas (o painel de lote marca essas)
+        const keys = (msg.keys || []).map(String).slice(0, 500);
+        if (!keys.length) return reply({ ok: true, done: [] });
+        return reply(await vortexCall("/check", { keys }));
+      }
       case "pair": return reply(await pairWithVortex());
       case "status": {
         selfUpdate();

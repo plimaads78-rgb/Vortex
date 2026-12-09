@@ -44,10 +44,12 @@ def category_for(filename: str, categories: dict) -> str:
     return OTHER
 
 
-def destination_dir(settings, filename: str, override: str | None = None, category: str = "") -> Path:
+def destination_dir(settings, filename: str, override: str | None = None, category: str = "", social: str = "") -> Path:
     if override:
         return Path(override)
     base = Path(settings.get("download_dir"))
+    if social and not category:   # rede social: Vortex\Instagram\Imagens, Vortex\X\Vídeos…
+        return base / sanitize_filename(social) / category_for(filename, settings.get("categories"))
     if category:
         cat_path = Path(category)
         if cat_path.is_absolute():

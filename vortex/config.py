@@ -56,6 +56,12 @@ def _defaults() -> dict:
         "copy_image_download": True,       # "Copiar endereço da imagem" no navegador baixa a imagem
         "game_mode": False,
         "group_by": "date",                # date | site | none
+        # Redes sociais
+        "social_folders": True,            # Instagram › Imagens / Vídeos, X › Imagens / Vídeos…
+        "social_image_button": True,       # botão "Salvar imagem" e lote com prévia sobre os posts
+        "social_skip_dupes": True,         # o que já foi baixado não baixa de novo
+        "social_captions": True,           # legenda do post num .txt ao lado das mídias
+        "social_shortcut": True,           # Alt+S salva a mídia sob o mouse
         # Vídeos
         "ask_video_options": True,         # mostrar painel de qualidade antes de baixar
         "always_best": False,              # sempre a melhor qualidade

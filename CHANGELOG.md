@@ -1,5 +1,27 @@
 # Registro de mudanças
 
+## 1.3.0 — 09/12/2026
+
+**Redes sociais**
+- No Instagram, X, Facebook, Threads, Reddit, Bluesky, Pinterest e Tumblr, o botão do Vortex aparece também sobre as
+  imagens dos posts: **Salvar imagem** baixa a imagem na resolução original. Sobre vídeos, o botão continua **Baixar**.
+- Novo botão de grade ao lado: abre a prévia de todas as mídias do post (carrossel, álbum, story ou destaque), com
+  miniaturas, tipo, duração e resolução. Marque o que quiser e baixe tudo de uma vez.
+- Instagram: carrosséis completos (imagens e vídeos), stories e destaques, lidos com a sua sessão do navegador. Vídeos
+  de carrossel vão direto, na melhor qualidade.
+- X: fotos na resolução original, e posts com vários vídeos baixados um a um.
+- Pasta própria para cada rede, separada por tipo: Vortex\Instagram\Imagens, Vortex\Instagram\Vídeos,
+  Vortex\X\Imagens… Vale também para "Copiar endereço da imagem". Uma pasta escolhida na hora ou num perfil por site
+  continua valendo.
+- Mídias de um post com nomes legíveis: "@autor - resumo #tags (2 de 5).jpg".
+- O que você já baixou aparece como "Já baixada" na prévia e não é baixado de novo (dá para marcar e baixar outra vez).
+- A legenda do post é salva num .txt com o mesmo nome, ao lado das mídias.
+- Atalho **Alt+S**: com o mouse sobre uma imagem ou um vídeo, salva na hora, sem clicar no botão.
+- Nova aba **Configurações › Redes sociais**, com cada recurso explicado e com opção de desligar.
+
+**Correção**
+- O botão aparece mesmo quando o mouse para rapidamente sobre a mídia.
+
 ## 1.2.1 — 06/12/2026
 
 - Depois de uma atualização, a janela do Vortex podia continuar mostrando a tela da versão anterior por algumas horas

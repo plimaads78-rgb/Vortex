@@ -12,6 +12,7 @@
   const STAR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff4d5a" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>';
   const DOTS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg>';
   const X = SVG('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 13);
+  const GRID = SVG('<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>', 13);
   const SITE = location.hostname.replace(/^www\./, "");
   const pageUrl = () => (IS_TOP ? location.href : document.referrer || location.href);
 
@@ -72,31 +73,311 @@
       clean: (h) => { const m = /^(https?:\/\/[^/]+\/r\/[^/]+\/comments\/\w+)/.exec(h); return m ? m[1] + "/" : ""; } },
     { host: /(^|\.)bsky\.app$/, links: 'a[href*="/post/"]', page: /^\/profile\/[^/]+\/post\/\w+/,
       clean: (h) => { const m = /^(https?:\/\/[^/]+\/profile\/[^/]+\/post\/\w+)/.exec(h); return m ? m[1] : ""; } },
+    { host: /(^|\.)pinterest\.[a-z.]+$/, links: 'a[href*="/pin/"]', page: /^\/pin\/[\w-]+/,
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/pin\/[\w-]+)/.exec(h); return m ? m[1] + "/" : ""; } },
+    { host: /(^|\.)tumblr\.com$/, links: 'a[href*="tumblr.com/"], a[href*="/post/"]', page: /^\/([\w-]+\/\d+|post\/\d+)/,
+      clean: (h) => { const m = /^(https?:\/\/(?:www\.)?tumblr\.com\/[\w-]+\/\d+)/.exec(h) || /^(https?:\/\/[\w-]+\.tumblr\.com\/post\/\d+)/.exec(h); return m ? m[1] : ""; } },
   ];
   const FEED = IS_TOP ? FEEDS.find((f) => f.host.test(SITE)) || null : null;
 
   /* Calculado na hora do clique, a partir do vídeo que está sob o botão: os feeds reaproveitam os elementos
      enquanto você rola, então nada fica guardado de antes. Na dúvida, devolve "" (melhor avisar que baixar o vídeo errado). */
-  function postUrlFor(video) {
-    if (!FEED || !video) return "";
+  function postOf(media) {
+    if (!FEED || !media) return { url: "", box: null };
     const abs = (h) => { try { return new URL(h, location.origin).href; } catch { return ""; } };
-    let el = video;
+    let el = media;
     for (let depth = 0; el && el !== document.body && depth < 30; depth++, el = el.parentElement) {
-      if (FEED.attr) { const p = el.getAttribute?.(FEED.attr); if (p) { const u = FEED.clean(abs(p)); if (u) return u; } }
+      if (FEED.attr) { const p = el.getAttribute?.(FEED.attr); if (p) { const u = FEED.clean(abs(p)); if (u) return { url: u, box: el }; } }
       if (!el.querySelectorAll) continue;
       const links = [...el.querySelectorAll(FEED.links)];
+      if (el.matches?.(FEED.links)) links.push(el);   // a própria mídia dentro do link do post (grade do perfil)
       const uniq = [...new Set(links.map((a) => FEED.clean(a.href)).filter(Boolean))];
-      if (uniq.length === 1) return uniq[0];
+      if (uniq.length === 1) return { url: uniq[0], box: el };
       if (uniq.length > 1) {
         // vários posts no mesmo bloco (ex.: post com citação): vale o que tem a data/hora do próprio post
         const timed = [...new Set(links.filter((a) => a.querySelector("time")).map((a) => FEED.clean(a.href)).filter(Boolean))];
-        if (timed.length === 1) return timed[0];
+        if (timed.length === 1) return { url: timed[0], box: el };
         break;
       }
     }
     const m = FEED.page.exec(location.pathname);   // página do próprio post ou visualizador de mídia
-    return m ? FEED.clean(location.origin + m[0]) : "";
+    if (!m) return { url: "", box: null };
+    const url = FEED.clean(location.origin + m[0]);
+    const box = media.closest?.('article, [role="dialog"], shreddit-post, [data-test-id="closeup-body"]') || null;
+    return { url, box };
   }
+  const postUrlFor = (media) => postOf(media).url;
+  /* ---------------------------------------------------------- redes sociais: imagens, carrosséis e stories
+     O botão também aparece sobre as imagens dos posts ("Salvar imagem"), e o ▦ abre a prévia de todas as mídias do
+     post para baixar em lote. Instagram: lido pela API da própria página (carrossel completo, stories e destaques, na
+     resolução original); X: fotos em "orig" e vídeos pelo yt-dlp; demais redes: as mídias do post na página. */
+  const NETS = [
+    ["instagram", /(^|\.)instagram\.com$/, "Instagram"], ["x", /(^|\.)(x|twitter)\.com$/, "X"],
+    ["facebook", /(^|\.)facebook\.com$/, "Facebook"], ["threads", /(^|\.)threads\.(net|com)$/, "Threads"],
+    ["reddit", /(^|\.)reddit\.com$/, "Reddit"], ["bluesky", /(^|\.)bsky\.app$/, "Bluesky"],
+    ["pinterest", /(^|\.)pinterest\.[a-z.]+$/, "Pinterest"], ["tumblr", /(^|\.)tumblr\.com$/, "Tumblr"],
+  ];
+  const NET_ROW = IS_TOP ? NETS.find(([, re]) => re.test(SITE)) : null;
+  const NET = NET_ROW ? NET_ROW[0] : "", NET_NAME = NET_ROW ? NET_ROW[2] : "";
+  // Firefox: content.fetch faz a requisição como a própria página (com a sessão do site)
+  const pageFetch = typeof content !== "undefined" && content && typeof content.fetch === "function" ? content.fetch.bind(content) : fetch.bind(window);
+  const numbered = (items) => items.map((x, i, a) => ({ ...x, index: i + 1, total: a.length }));
+  const fmtDur = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const baseOf = (u) => { try { return new URL(u, location.href).pathname.split("/").pop() || ""; } catch { return ""; } };
+  function extOf(u, def) {
+    try {
+      const x = new URL(u, location.href);
+      const f = x.searchParams.get("format");
+      if (f && /^(jpe?g|png|webp|gif)$/i.test(f)) return f.toLowerCase().replace("jpeg", "jpg");
+      const m = /\.(jpe?g|png|webp|gif|heic|avif|mp4|mov|webm)$/i.exec(x.pathname) || /@(jpe?g|png|webp)$/i.exec(x.pathname);
+      return m ? m[1].toLowerCase().replace("jpeg", "jpg") : def;
+    } catch { return def; }
+  }
+  function bestSrc(img) {
+    let best = img.currentSrc || img.src || "", bw = 0;
+    for (const part of (img.srcset || "").split(/,\s+(?=https?:|\/)/)) {   // "url 640w, url 1080w" (ou 1x, 2x…)
+      const [u, d] = part.trim().split(/\s+/);
+      const w = parseFloat(d) || 0;
+      if (u && w > bw) { bw = w; best = u; }
+    }
+    try { return new URL(best, location.href).href; } catch { return best; }
+  }
+  // versão original de cada rede
+  function upgrade(u) {
+    try {
+      if (/^https?:\/\/pbs\.twimg\.com\/media\//.test(u)) {
+        const x = new URL(u);
+        const m = /\.(jpe?g|png|webp)$/i.exec(x.pathname);
+        if (m) { x.pathname = x.pathname.slice(0, -m[0].length); if (!x.searchParams.get("format")) x.searchParams.set("format", m[1].toLowerCase()); }
+        x.searchParams.set("name", "orig");
+        return x.href;
+      }
+      const r = /^https?:\/\/preview\.redd\.it\/(?:[^/?#]*-v0-)?([a-z0-9]+\.(?:jpe?g|png|gif|webp))/i.exec(u);
+      if (r) return `https://i.redd.it/${r[1]}`;
+      if (/cdn\.bsky\.app\/img\/feed_thumbnail\//.test(u)) return u.replace("/feed_thumbnail/", "/feed_fullsize/");
+    } catch { /* mantém */ }
+    return u;
+  }
+  const loads = (u) => new Promise((res) => {
+    const im = new Image(); const t = setTimeout(() => res(false), 3500);
+    im.onload = () => { clearTimeout(t); res(im.naturalWidth > 0); }; im.onerror = () => { clearTimeout(t); res(false); };
+    im.src = u;
+  });
+  async function pinOriginal(u) {     // Pinterest: "originals" quando existe; senão a maior variação (736x)
+    if (!/i\.pinimg\.com\//.test(u) || /\/originals\//.test(u)) return u;
+    const o = u.replace(/\/\d+x\d*\//, "/originals/");
+    return o !== u && await loads(o) ? o : u.replace(/\/\d+x\d*\//, "/736x/");
+  }
+
+  /* --- Instagram: API da própria página (sessão do navegador) */
+  const IG_APP = "936619743392459";
+  const igCache = new Map();
+  async function igJson(path) {
+    const r = await pageFetch(new URL(path, "https://www.instagram.com/").href,
+      { credentials: "include", headers: { "X-IG-App-ID": IG_APP, "X-Requested-With": "XMLHttpRequest", Accept: "application/json" } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+  function igMediaId(code) {   // código do link (/p/CODIGO/) → número da mídia
+    const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let id = 0n;
+    for (const c of code.length > 28 ? code.slice(0, code.length - 28) : code) { const i = A.indexOf(c); if (i < 0) return ""; id = id * 64n + BigInt(i); }
+    return id.toString();
+  }
+  function igParse(it) {
+    const list = it.carousel_media && it.carousel_media.length ? it.carousel_media : [it];
+    return list.map((m) => {
+      const imgs = [...(m.image_versions2?.candidates || [])].filter((c) => c && c.url).sort((a, b) => (b.width * b.height) - (a.width * a.height));
+      const vid = [...(m.video_versions || [])].filter((c) => c && c.url).sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
+      const best = imgs[0] || {};
+      const small = [...imgs].reverse().find((c) => c.width >= 300) || best;
+      const isVid = !!vid;
+      return { key: `ig:${String(m.pk || m.id || "").split("_")[0]}`, type: isVid ? "video" : "image", via: "http",
+        url: isVid ? vid.url : best.url, thumb: small.url || best.url || "", ext: isVid ? "mp4" : extOf(best.url || "", "jpg"),
+        w: (isVid ? vid.width : best.width) || 0, h: (isVid ? vid.height : best.height) || 0,
+        duration: Number(m.video_duration) || 0, base: baseOf(best.url || ""), taken: m.taken_at || 0 };
+    }).filter((x) => x.url);
+  }
+  function igFromGraphql(sm) {        // formato antigo (?__a=1) → o mesmo da API
+    const conv = (n) => ({ pk: n.id, video_duration: n.video_duration,
+      image_versions2: { candidates: (n.display_resources || [{ src: n.display_url, config_width: n.dimensions?.width, config_height: n.dimensions?.height }])
+        .map((r) => ({ url: r.src, width: r.config_width || 0, height: r.config_height || 0 })) },
+      video_versions: n.video_url ? [{ url: n.video_url, width: n.dimensions?.width || 0, height: n.dimensions?.height || 0 }] : [] });
+    const kids = (sm.edge_sidecar_to_children?.edges || []).map((e) => conv(e.node));
+    return { ...conv(sm), user: { username: sm.owner?.username, full_name: sm.owner?.full_name },
+      caption: { text: sm.edge_media_to_caption?.edges?.[0]?.node?.text || "" }, carousel_media: kids };
+  }
+  function igPost(url) {
+    const code = (/\/(?:p|reels?|tv)\/([\w-]+)/.exec(url) || [])[1];
+    if (!code) return Promise.reject(new Error("post"));
+    if (igCache.has(code)) return igCache.get(code);
+    const job = (async () => {
+      let it = null;
+      const id = igMediaId(code);
+      if (id) { try { it = (await igJson(`/api/v1/media/${id}/info/`)).items?.[0] || null; } catch { /* tenta o outro caminho */ } }
+      if (!it) {
+        const j = await igJson(`/p/${code}/?__a=1&__d=dis`);
+        it = j.items?.[0] || (j.graphql?.shortcode_media ? igFromGraphql(j.graphql.shortcode_media) : null);
+      }
+      if (!it) throw new Error("api");
+      return { post: { url, author: it.user?.username || "", authorName: it.user?.full_name || "", text: it.caption?.text || "", id: code, kind: "post" },
+        items: numbered(igParse(it)) };
+    })();
+    igCache.set(code, job);
+    job.catch(() => igCache.delete(code));
+    setTimeout(() => igCache.delete(code), 10 * 60 * 1000);   // os links das mídias expiram
+    return job;
+  }
+  function igStoryRef() {
+    if (NET !== "instagram") return null;
+    const m = /^\/stories\/(?:highlights\/(\d+)|([\w.]+)(?:\/(\d+))?)\/?/.exec(location.pathname);
+    if (!m) return null;
+    return m[1] ? { highlight: m[1], pk: new URLSearchParams(location.search).get("story_media_id")?.split("_")[0] || "" } : { user: m[2], pk: m[3] || "" };
+  }
+  async function igStory() {
+    const ref = igStoryRef();
+    if (!ref) throw new Error("story");
+    let reelId = ref.highlight ? `highlight:${ref.highlight}` : "";
+    if (!reelId) reelId = String((await igJson(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(ref.user)}`)).data?.user?.id || "");
+    if (!reelId) throw new Error("story");
+    const j = await igJson(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(reelId)}`);
+    const reel = (j.reels && j.reels[reelId]) || (j.reels_media || [])[0];
+    if (!reel || !reel.items?.length) throw new Error("story");
+    const items = numbered(reel.items.flatMap((it) => igParse(it)));
+    const day = (ts) => { const d = ts ? new Date(ts * 1000) : new Date(); return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`; };
+    const last = items[items.length - 1];
+    const text = ref.highlight ? `Destaque ${reel.title || ""}`.trim() : `Story ${day(last && last.taken)}`;
+    return { post: { url: location.origin + location.pathname, author: reel.user?.username || ref.user || "", authorName: reel.user?.full_name || "",
+      text, id: ref.highlight || ref.pk || ref.user || "", kind: ref.highlight ? "highlight" : "story" },
+    items, current: ref.pk ? items.findIndex((x) => x.key === `ig:${ref.pk}`) : -1 };
+  }
+
+  /* --- X: fotos ("orig") e vídeos (yt-dlp: status/ID/video/N = mídia N do post) */
+  function xPost(box, url) {
+    const quote = box && box.closest ? box.closest('article div[role="link"]') : null;
+    const art = quote || (box && box.closest ? box.closest("article") : null) || box || document.body;
+    // só as mídias do próprio post (as de um post citado dentro dele ficam de fora, e vice-versa)
+    const mine = (el) => { const o = el.closest('div[role="link"]'); return !(o && art.contains(o) && o !== art); };
+    let cells = [...art.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"]')].filter(mine);
+    cells = cells.filter((c) => !cells.some((o) => o !== c && o.contains(c)));
+    const id = (/status\/(\d+)/.exec(url) || [])[1] || "";
+    const isVid = (c) => !!c.querySelector("video") || c.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
+    const nVideos = cells.filter(isVid).length;
+    const items = [];
+    cells.forEach((c, i) => {
+      const n = i + 1;
+      if (isVid(c)) {
+        const v = c.querySelector("video");
+        items.push({ key: `x:v:${id}:${n}`, type: "video", via: "video", url: nVideos > 1 ? `${url}/video/${n}` : url,
+          thumb: (v && v.poster) || "", ext: "mp4", base: v && v.poster ? baseOf(v.poster) : "", el: v || c });
+        return;
+      }
+      const img = c.querySelector('img[src*="pbs.twimg.com/media/"]');
+      if (!img) return;
+      const full = upgrade(img.src);
+      const mid = (/\/media\/([\w-]+)/.exec(full) || [])[1] || baseOf(full);
+      let small = img.src; try { const x = new URL(full); x.searchParams.set("name", "small"); small = x.href; } catch { /* */ }
+      items.push({ key: `x:${mid}`, type: "image", via: "http", url: full, thumb: small, ext: extOf(full, "jpg"), base: mid, el: img });
+    });
+    const handle = (/^https?:\/\/[^/]+\/([^/]+)\/status/.exec(url) || [])[1] || "";
+    const textEl = [...art.querySelectorAll('[data-testid="tweetText"]')].find(mine);
+    const nameEl = [...art.querySelectorAll('[data-testid="User-Name"] span')].find(mine);
+    return { post: { url, author: handle, authorName: (nameEl && nameEl.textContent) || "", text: (textEl && textEl.innerText) || "", id, kind: "post" },
+      items: numbered(items) };
+  }
+
+  /* --- demais redes (e reserva para o Instagram): as mídias do post na página */
+  function mediaItem(el, postUrl) {
+    if (el.tagName === "IMG") {
+      const full = upgrade(bestSrc(el));
+      if (!/^https?:/i.test(full)) return null;
+      return { key: `${NET || SITE}:${baseOf(full)}`, type: "image", via: "http", url: full, thumb: el.currentSrc || el.src,
+        ext: extOf(full, "jpg"), base: baseOf(full), w: el.naturalWidth || 0, h: el.naturalHeight || 0, el };
+    }
+    const src = el.currentSrc || el.src || "";
+    const direct = /^https?:/i.test(src) && !/\.m3u8|\.mpd/i.test(src);
+    return { key: `${NET || SITE}:v:${direct ? baseOf(src) : postUrl || location.href}`, type: "video", via: direct ? "http" : "video",
+      url: direct ? src : postUrl || location.href, thumb: el.poster || "", ext: "mp4", base: el.poster ? baseOf(el.poster) : "",
+      duration: Number.isFinite(el.duration) ? el.duration : 0, el };
+  }
+  function domPost(box, postUrl) {
+    const items = [], seen = new Set();
+    for (const el of box.querySelectorAll("img, video")) {
+      if (el.tagName === "IMG") {
+        const r = el.getBoundingClientRect();
+        const big = (r.width >= 120 && r.height >= 120) || (Math.max(el.naturalWidth, el.naturalHeight) >= 320 && r.width >= 40);
+        if (!big || /emoji|\/avatar|profile_images|rsrc\.php|\.svg(\?|$)/i.test(el.currentSrc || el.src || "")) continue;
+      }
+      const it = mediaItem(el, postUrl);
+      if (!it || seen.has(it.key)) continue;
+      seen.add(it.key); items.push(it);
+    }
+    return items;
+  }
+  function genericMeta(box, url) {
+    let path = ""; try { path = new URL(url || location.href).pathname; } catch { /* */ }
+    const q = (sel) => (box && box.querySelector ? box.querySelector(sel) : null);
+    let author = "", text = "", id = "", m;
+    if (NET === "threads" && (m = /^\/@([\w.]+)\/post\/([\w-]+)/.exec(path))) [, author, id] = m;
+    if (NET === "bluesky") { if ((m = /^\/profile\/([^/]+)\/post\/(\w+)/.exec(path))) [, author, id] = m; text = q('[data-testid="postText"]')?.innerText || ""; }
+    if (NET === "reddit") {
+      id = (/\/comments\/(\w+)/.exec(path) || [])[1] || "";
+      const sp = (box && box.closest && box.closest("shreddit-post")) || q("shreddit-post") || (box && box.tagName === "SHREDDIT-POST" ? box : null);
+      author = sp?.getAttribute("author") || ""; text = sp?.getAttribute("post-title") || q("h1, h3")?.innerText || "";
+    }
+    if (NET === "pinterest") { id = (/\/pin\/([\w-]+)/.exec(path) || [])[1] || ""; text = q("h1")?.innerText || ""; }
+    if (NET === "tumblr") {
+      if ((m = /^\/([\w-]+)\/(\d+)/.exec(path))) [, author, id] = m;
+      else if ((m = /^\/post\/(\d+)/.exec(path))) { id = m[1]; try { author = new URL(url).hostname.split(".")[0]; } catch { /* */ } }
+    }
+    if (NET === "facebook") { text = q('[data-ad-preview="message"], [data-ad-comet-preview="message"]')?.innerText || ""; id = (/(\d{8,})/.exec(path + location.search) || [])[1] || ""; }
+    return { url: url || location.href, author, text: (text || "").trim(), id, kind: "post" };
+  }
+  const BOXES = 'article, [role="article"], shreddit-post, [data-testid^="feedItem"], [data-testid^="postThreadItem"], [data-test-id="pin"], [data-test-id="closeup-body"]';
+
+  // qual das mídias do post é a que está sob o botão
+  function matchTarget(items, t) {
+    if (!t) return -1;
+    let i = items.findIndex((it) => it.el === t);
+    if (i >= 0) return i;
+    if (t.tagName === "IMG") {
+      const b1 = baseOf(bestSrc(t)), b2 = baseOf(t.currentSrc || t.src);
+      return items.findIndex((it) => it.base && (it.base === b1 || it.base === b2));
+    }
+    if (t.tagName === "VIDEO") {
+      const vids = items.map((it, k) => [it, k]).filter(([it]) => it.type === "video");
+      if (vids.length === 1) return vids[0][1];
+      const d = t.duration;
+      if (Number.isFinite(d) && d > 0) { const m = vids.filter(([it]) => it.duration && Math.abs(it.duration - d) < 1.2); if (m.length === 1) return m[0][1]; }
+      const p = t.poster ? baseOf(t.poster) : "";
+      if (p) { i = items.findIndex((it) => it.base === p); if (i >= 0) return i; }
+    }
+    return -1;
+  }
+
+  /* Todas as mídias do post a que a mídia pertence: { post, items, current } */
+  async function collectPost(target) {
+    if (igStoryRef()) {
+      const r = await igStory();
+      if (r.current < 0) r.current = matchTarget(r.items, target);
+      return r;
+    }
+    const { url, box } = postOf(target);
+    if (NET === "instagram" && url) {
+      try { const r = await igPost(url); return { ...r, current: matchTarget(r.items, target) }; } catch { /* usa a página */ }
+    }
+    if (NET === "x" && url && box) {
+      const r = xPost(box, url);
+      if (r.items.length) return { ...r, current: matchTarget(r.items, target) };
+    }
+    const area = box || (target && target.closest ? target.closest(BOXES) : null);
+    let items = area ? domPost(area, url) : [];
+    if (target && !items.some((it) => it.el === target)) { const own = mediaItem(target, url); if (own) items = area ? [...items, own] : [own]; }
+    if (NET === "pinterest") for (const it of items) if (it.type === "image") it.url = await pinOriginal(it.url);
+    items = numbered(items);
+    return { post: genericMeta(area, url || location.href), items, current: items.findIndex((it) => it.el === target) };
+  }
+
 
   /* ---------------------------------------------------------- interface (shadow DOM isolado) */
   let cfg = null;
@@ -106,6 +387,7 @@
     cfg = c || {};
     if (cfg.overlay === false || hiddenHere(cfg)) return;
     if (/(^|\.)web\.telegram\.org$/.test(SITE)) { if (IS_TOP) initTelegram(); return; }   // Telegram Web: botão por mensagem
+    if (NET) return init();                                  // redes sociais: imagens e vídeos dos posts
     // Só monta o botão quando há vídeo neste frame (anúncios e frames vazios não pagam nada).
     const videos = document.getElementsByTagName("video");
     if (videos.length) return init();
@@ -288,20 +570,93 @@
       .skel { height: 12px; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,.05), rgba(255,255,255,.12), rgba(255,255,255,.05)); background-size: 200% 100%; animation: sh 1.1s linear infinite; }
       @keyframes sh { to { background-position: -200% 0; } }
       .err { border-radius: 12px; padding: 10px 12px; background: rgba(245,165,36,.08); border: 1px solid rgba(245,165,36,.3); color: #ffd28a; font-size: 12px; line-height: 1.5; }
+      .pill .all-b { width: 28px; }
+      .pill .all-b[hidden] { display: none; }
+      .lot { position: fixed; display: none; flex-direction: column; gap: 12px; max-height: min(680px, calc(100vh - 24px)); padding: 16px; border-radius: 18px;
+        background: rgba(16,16,20,.93); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+        box-shadow: 0 28px 70px rgba(0,0,0,.6); color: #ededf0; font-size: 13px; pointer-events: auto; }
+      .lot .cap { color: #b9b9c0; font-size: 12px; line-height: 1.45; max-height: 2.9em; overflow: hidden; }
+      .lot .bar { display: flex; align-items: center; gap: 8px; }
+      .lot .bar .chips { flex: 1; }
+      .lot .lnk { all: unset; cursor: pointer; color: #ff8a93; font: 700 11.5px "Segoe UI", system-ui, sans-serif; padding: 4px 6px; border-radius: 6px; }
+      .lot .lnk:hover { background: rgba(255,255,255,.06); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; overflow-y: auto; min-height: 120px; padding: 2px; }
+      .tile { all: unset; position: relative; display: block; aspect-ratio: 4 / 5; border-radius: 12px; overflow: hidden; cursor: pointer; background: #1b1b20;
+        outline: 2px solid transparent; outline-offset: -2px; transition: outline-color .12s; }
+      .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .12s; }
+      .tile .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #6e6e75; font-size: 24px; }
+      .tile.on { outline-color: #ff4d5a; }
+      .tile:not(.on) img { opacity: .42; }
+      .tile:focus-visible { outline-color: #fff; }
+      .tile .ck { position: absolute; top: 7px; left: 7px; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,.8); background: rgba(0,0,0,.35); box-sizing: border-box; }
+      .tile.on .ck { background: #e5202e; border-color: #e5202e; }
+      .tile.on .ck::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+      .tile .num { position: absolute; top: 7px; right: 7px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; font: 700 10.5px/20px "Segoe UI", system-ui, sans-serif; text-align: center; box-sizing: border-box; }
+      .tile .badge { position: absolute; left: 7px; bottom: 7px; padding: 2px 7px; border-radius: 8px; background: rgba(0,0,0,.66); color: #fff; font: 700 10.5px "Segoe UI", system-ui, sans-serif; }
+      .tile .res { position: absolute; right: 7px; bottom: 7px; padding: 2px 6px; border-radius: 8px; background: rgba(0,0,0,.55); color: #d4d4d8; font: 10px Consolas, monospace; }
+      .tile .dn { position: absolute; left: 6px; right: 6px; top: 50%; transform: translateY(-50%); padding: 4px 0; border-radius: 8px; background: rgba(0,0,0,.6); text-align: center; color: #fff; font: 700 11px "Segoe UI", system-ui, sans-serif; }
+      .lot .foot { display: flex; align-items: center; gap: 10px; }
+      .lot .foot .muted { flex: 1; font-size: 11.5px; }
+      .lot .foot .go { padding: 0 18px; min-width: 150px; }
+      .go[disabled] { opacity: .45; cursor: default; }
     </style>
     <div class="pill" role="group" aria-label="Vortex">
       <button class="menu-b" type="button" aria-label="Mais opções do botão" title="Mais opções">${DOTS}</button>
       <button class="go-b" type="button" aria-label="Baixar este vídeo com o Vortex">${STAR}<span class="lbl">Baixar</span></button>
-      <button class="x-b" type="button" aria-label="Ocultar o botão neste vídeo" title="Ocultar neste vídeo">${X}</button>
+      <button class="all-b" type="button" aria-label="Ver todas as mídias do post" title="Todas as mídias do post (prévia e lote)" hidden>${GRID}</button>
+      <button class="x-b" type="button" aria-label="Ocultar o botão nesta mídia" title="Ocultar nesta mídia">${X}</button>
     </div>
     <div class="menu" role="menu"></div>
-    <div class="panel" role="dialog" aria-label="Opções de download do Vortex"></div>`;
+    <div class="panel" role="dialog" aria-label="Opções de download do Vortex"></div>
+    <div class="lot" role="dialog" aria-label="Mídias do post"></div>`;
     (document.fullscreenElement || document.documentElement).append(hostEl);
 
     const pill = root.querySelector(".pill"), go = root.querySelector(".go-b"), lbl = root.querySelector(".lbl");
     const menu = root.querySelector(".menu"), panel = root.querySelector(".panel");
+    const allB = root.querySelector(".all-b"), lotEl = root.querySelector(".lot");
     let target = null, hideTimer = null, panelOpen = false, menuOpen = false, overUi = false, state = null, shown = false;
+    let lotOpen = false, lot = null, px = -1, py = -1;
     const hiddenVideos = new WeakSet();
+    // Configurações › Redes sociais (no Vortex): botão sobre imagens e atalho Alt+S
+    let social = { imageButton: true, shortcut: true };
+    send({ type: "prefs" }).then((p) => { if (p && p.ok && p.social) social = { ...social, ...p.social }; });
+    const imagesOn = () => !!NET && social.imageButton !== false;
+    const kindOf = (t) => (t && t.tagName === "IMG" ? "image" : "video");
+    const labelFor = (t) => (kindOf(t) === "image" ? "Salvar imagem" : "Baixar");
+    const MIN_IMG = 140;
+    // imagem sob o mouse (mesmo coberta por camadas transparentes do site, como no Instagram)
+    function imageAt(x, y, anywhere) {
+      if (!imagesOn() || x < 0) return null;
+      let els = [];
+      try { els = document.elementsFromPoint(x, y); } catch { return null; }
+      const ok = (img) => {
+        if (!(img instanceof HTMLImageElement) || hiddenVideos.has(img)) return false;
+        const r = img.getBoundingClientRect();
+        return r.width >= MIN_IMG && r.height >= MIN_IMG && inside(r, x, y) && !/emoji|rsrc\.php/i.test(img.currentSrc || img.src || "");
+      };
+      let img = els.find(ok);
+      if (!img) {
+        for (const el of els.slice(0, 5)) {
+          if (el === hostEl || !el.parentElement) continue;
+          img = [...el.parentElement.querySelectorAll(":scope > img, :scope > div > img, :scope > div > div > img")].find(ok);
+          if (img) break;
+        }
+      }
+      if (!img) return null;
+      if (!anywhere && mode === "hotcorner" && !zoneHit(img, x, y)) return null;
+      return img;
+    }
+    const onScreen = (t) => {
+      if (!t || !t.isConnected) return false;
+      if (t.tagName !== "IMG") return visibleVideos().includes(t);
+      const r = t.getBoundingClientRect();
+      return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width >= MIN_IMG;
+    };
+    function refreshPill() {
+      lbl.textContent = labelFor(target);
+      go.setAttribute("aria-label", kindOf(target) === "image" ? "Salvar esta imagem com o Vortex" : "Baixar este vídeo com o Vortex");
+      allB.hidden = !(imagesOn() && target && (kindOf(target) === "image" || igStoryRef() || postUrlFor(target)));
+    }
 
     /* Três modos (opções da extensão):
        "hotcorner" (padrão) — o botão surge quando o mouse chega perto do canto superior esquerdo do vídeo;
@@ -353,7 +708,8 @@
       const preferBelow = corner[0] === "t";
       const fits = (h) => (preferBelow ? y + bh + 8 + h <= innerHeight - 8 : y - h - 8 < 8);
       const alignX = (w) => Math.max(8, Math.min(innerWidth - w - 8, corner[1] === "l" ? x : x + bw - w));
-      if (panelOpen) {
+      if (lotOpen) placeLot();
+      else if (panelOpen) {
         const ph = panel.offsetHeight || 300;
         panel.style.left = `${alignX(330)}px`;
         panel.style.top = `${fits(ph) ? Math.min(y + bh + 8, innerHeight - ph - 8) : Math.max(8, y - ph - 8)}px`;
@@ -366,7 +722,7 @@
     }
     function show(video) {
       clearTimeout(hideTimer);
-      if (target !== video) { target = video; if (panelOpen || menuOpen) closeAll(); }
+      if (target !== video) { target = video; if (panelOpen || menuOpen) closeAll(); refreshPill(); }
       if (!shown) { pill.style.display = "flex"; shown = true; requestAnimationFrame(() => pill.classList.add("on")); }
       place();
     }
@@ -375,25 +731,32 @@
       const doIt = () => { if (panelOpen || menuOpen || overUi) return; pill.classList.remove("on"); pill.style.display = "none"; shown = false; };
       if (now) { overUi = false; doIt(); } else hideTimer = setTimeout(doIt, mode === "hotcorner" ? 450 : 700);
     }
-    function closeAll() { panelOpen = false; menuOpen = false; panel.style.display = "none"; menu.style.display = "none"; }
+    function closeAll() { panelOpen = false; menuOpen = false; lotOpen = false; lot = null; panel.style.display = "none"; menu.style.display = "none"; lotEl.style.display = "none"; }
 
     let last = 0;
     const allVideos = document.getElementsByTagName("video");
+    let trail = 0;
     document.addEventListener("mousemove", (e) => {
-      const now = Date.now(); if (now - last < 60) return; last = now;
-      if (!allVideos.length || panelOpen || menuOpen) return;
-      const hits = visibleVideos().filter((v) => zoneHit(v, e.clientX, e.clientY));
-      const v = hits[hits.length - 1];          // o de cima, quando há vídeos sobrepostos
+      px = e.clientX; py = e.clientY;
+      const now = Date.now();
+      // no máximo a cada 60 ms, mas a posição final (onde o mouse parou) sempre é avaliada
+      if (now - last < 60) { clearTimeout(trail); trail = setTimeout(() => { last = Date.now(); pick(px, py); }, 70); return; }
+      last = now; clearTimeout(trail); pick(px, py);
+    }, true);
+    function pick(x, y) {
+      if ((!allVideos.length && !imagesOn()) || panelOpen || menuOpen) return;
+      const hits = allVideos.length ? visibleVideos().filter((v) => zoneHit(v, x, y)) : [];
+      const v = hits[hits.length - 1] || imageAt(x, y, false);   // o de cima, quando há mídias sobrepostas
       if (v) show(v);
       else if (mode === "always") { if (!target || !visibleVideos().includes(target)) { const l = largest(); l ? show(l) : hide(); } }
       else if (!overUi) hide();
-    }, true);
+    }
     const alwaysPick = () => { if (mode !== "always" || panelOpen || menuOpen) return; const cur = target && visibleVideos().includes(target) ? target : largest(); cur ? show(cur) : hide(true); };
     document.addEventListener("play", (e) => { if (e.target instanceof HTMLVideoElement) setTimeout(alwaysPick, 50); }, true);
-    window.addEventListener("scroll", () => { place(); if (mode === "always") alwaysPick(); else if (shown && !panelOpen && !menuOpen && target && !visibleVideos().includes(target)) hide(true); }, true);
+    window.addEventListener("scroll", () => { place(); if (mode === "always" && kindOf(target) !== "image") alwaysPick(); else if (shown && !panelOpen && !menuOpen && target && !onScreen(target)) hide(true); }, true);
     window.addEventListener("resize", place);
     document.addEventListener("fullscreenchange", () => { (document.fullscreenElement || document.documentElement).append(hostEl); setTimeout(place, 50); });
-    for (const el of [pill, panel, menu]) { el.addEventListener("mouseenter", () => (overUi = true)); el.addEventListener("mouseleave", () => { overUi = false; if (!panelOpen && !menuOpen && mode !== "always") hide(); }); }
+    for (const el of [pill, panel, menu, lotEl]) { el.addEventListener("mouseenter", () => (overUi = true)); el.addEventListener("mouseleave", () => { overUi = false; if (!panelOpen && !menuOpen && mode !== "always") hide(); }); }
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (panelOpen || menuOpen)) { closeAll(); hide(); } }, true);
     document.addEventListener("mousedown", (e) => { if ((panelOpen || menuOpen) && !e.composedPath().includes(hostEl)) { closeAll(); hide(); } }, true);
     setTimeout(alwaysPick, 400);
@@ -414,7 +777,7 @@
         ${modes.map(([k, t]) => `<button type="button" role="menuitemradio" aria-checked="${k === mode}" class="radio ${k === mode ? "on" : ""}" data-mode="${k}"><i></i>${t}</button>`).join("")}
         <div class="cap">CANTO DO VÍDEO</div>
         <div class="corners">${corners.map(([k, t]) => `<button type="button" role="menuitemradio" aria-checked="${k === corner}" aria-label="Canto ${t.toLowerCase()}" title="${t}" class="cn ${k === corner ? "on" : ""}" data-corner="${k}"><span class="pos ${k}"></span>${t}</button>`).join("")}</div>
-        <hr><button type="button" role="menuitem" data-m="video">Ocultar neste vídeo</button>
+        <hr><button type="button" role="menuitem" data-m="video">Ocultar ${kindOf(target) === "image" ? "nesta imagem" : "neste vídeo"}</button>
         <button type="button" role="menuitem" data-m="site">Ocultar em ${esc(SITE)}<small>Volta a aparecer pelo ícone do Vortex no navegador</small></button>
         <button type="button" role="menuitem" data-m="opts">Todas as opções da extensão…</button>`;
       menuOpen = true; menu.style.display = "block"; place();
@@ -473,7 +836,7 @@
           social: r.social, page_url: r.page },
         entries: r.kind === "playlist" ? r.entries : undefined };
     }
-    function flash(text) { lbl.textContent = text; pill.classList.add("ok"); setTimeout(() => { lbl.textContent = "Baixar"; pill.classList.remove("ok"); if (!overUi && mode !== "always") hide(); }, 2400); }
+    function flash(text) { lbl.textContent = text; pill.classList.add("ok"); setTimeout(() => { lbl.textContent = labelFor(target); pill.classList.remove("ok"); if (!overUi && mode !== "always") hide(); }, 2600); }
     const NO_POST = { code: "nopost", error: "Não identifiquei de qual post é este vídeo. Abra o post (clique na data ou no horário dele) e tente de novo." };
     async function analyze() {
       const msg = probeMsg();
@@ -486,18 +849,158 @@
       if (panelOpen) { closeAll(); return; }
       menuOpen = false; menu.style.display = "none";
       if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
+      if (await useSocial(target)) return socialSave(target);
       const p = await send({ type: "prefs" });
-      if (p && p.ok && p.ask === false) {
-        // Sem perguntas: analisa primeiro (para achar o vídeo certo) e envia com as escolhas lembradas.
-        lbl.textContent = "Analisando…";
-        const r = await analyze();
-        if (!r || !r.ok) { lbl.textContent = "Baixar"; return openPanel(p, r); }
-        const c = r.choice || {};
-        const res = await send({ type: "add", payload: payloadFrom(r, { quality: c.always_best ? "best" : (c.quality || "best"), container: c.container || "mp4" }) });
-        return flash(res && res.ok ? "Enviado ✓" : "Falhou");
-      }
+      if (p && p.ok && p.social) social = { ...social, ...p.social };
+      if (p && p.ok && p.ask === false) return quickVideo(p);   // sem perguntas: com as escolhas lembradas
       openPanel(p);
     });
+
+    // Analisa primeiro (para achar o vídeo certo) e envia com as escolhas lembradas.
+    async function quickVideo(p) {
+      lbl.textContent = "Analisando…";
+      const r = await analyze();
+      if (!r || !r.ok) { lbl.textContent = labelFor(target); return openPanel(p || await send({ type: "prefs" }), r); }
+      const c = r.choice || {};
+      const res = await send({ type: "add", payload: payloadFrom(r, { quality: c.always_best ? "best" : (c.quality || "best"), container: c.container || "mp4" }) });
+      return flash(res && res.ok ? "Enviado ✓" : "Falhou");
+    }
+
+    /* ---------------------------------------------------- redes sociais: Salvar imagem, lote com prévia, Alt+S */
+    // Imagens, stories e vídeos de carrossel do Instagram vão direto (mídia original); os demais vídeos seguem o painel.
+    async function useSocial(t) {
+      if (!t || !NET) return false;
+      if (kindOf(t) === "image") return true;
+      if (NET !== "instagram") return false;
+      if (igStoryRef()) return true;
+      const url = postUrlFor(t);
+      if (!url) return false;
+      try { return (await igPost(url)).items.length > 1; } catch { return false; }
+    }
+    function sendItems(r, items) {
+      const batch = items.map(({ key, type, via, url, thumb, ext, index, total, done }) => ({ key, type, via, url, thumb, ext, index, total, force: !!done }));
+      return send({ type: "add", payload: { mode: "batch", url: r.post.url || location.href, page: location.href,
+        post: { ...r.post, pageTitle: document.title }, batch } });
+    }
+    function flashResult(res) {
+      if (!res || res.ok === false || res.error) return flash(res && res.code === "offline" ? "Vortex fechado" : res && res.code === "unpaired" ? "Conecte o Vortex" : "Falhou");
+      if (res.duplicate) return flash("Já baixada ✓");
+      const n = res.count || (res.ids || []).length;
+      const k = res.skipped || 0;
+      flash(k ? `${n} enviada${n === 1 ? "" : "s"} · ${k} já baixada${k === 1 ? "" : "s"}` : n > 1 ? `${n} enviadas ✓` : "Enviado ✓");
+    }
+    async function socialSave(t) {
+      const mine = t;
+      lbl.textContent = "Buscando…";
+      let r = null;
+      try { r = await collectPost(t); } catch { r = null; }
+      if ((!r || !r.items.length) && kindOf(t) === "image") {
+        const own = mediaItem(t, postUrlFor(t));
+        if (own) r = { post: genericMeta(null, postUrlFor(t) || location.href), items: numbered([own]), current: 0 };
+      }
+      if (target === mine) lbl.textContent = labelFor(target);
+      if (!r || !r.items.length) return openLot(null, "Não consegui ler as mídias deste post. Abra o post e tente de novo.");
+      const it = r.current >= 0 ? r.items[r.current] : r.items.length === 1 ? r.items[0] : null;
+      if (!it) return openLot(r);                    // não deu para saber qual delas: escolha na prévia
+      const res = await sendItems(r, [it]);
+      if (target === mine) flashResult(res);
+    }
+    allB.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (lotOpen) return closeAll(); openLot(); });
+
+    function placeLot() {
+      const w = Math.min(620, innerWidth - 24);
+      lotEl.style.width = `${w}px`;
+      const h = lotEl.offsetHeight || 420;
+      lotEl.style.left = `${Math.round((innerWidth - w) / 2)}px`;
+      lotEl.style.top = `${Math.max(12, Math.round((innerHeight - h) / 2))}px`;
+    }
+    async function openLot(known, problem) {
+      const mine = target;
+      closeAll(); panelOpen = true; lotOpen = true; lotEl.style.display = "flex";
+      if (problem) {
+        lotEl.innerHTML = `<div class="head"><div class="t"><b>Mídias do post</b></div><button class="x" data-x aria-label="Fechar">×</button></div><div class="err">${esc(problem)}</div>`;
+        return placeLot();
+      }
+      lotEl.innerHTML = `<div class="head"><div class="t"><b>Lendo o post…</b><span>Buscando todas as mídias</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
+        <div class="skel" style="width:90%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:80%"></div>`;
+      placeLot();
+      let r = known;
+      if (!r) { try { r = await collectPost(mine); } catch { r = null; } }
+      if (!lotOpen) return;
+      if (!r || !r.items.length) return openLot(null, "Não encontrei mídias neste post. Abra o post (clique na data dele) e tente de novo.");
+      const chk = await send({ type: "check", keys: r.items.map((i) => i.key) });
+      if (!lotOpen) return;
+      const done = new Set((chk && chk.done) || []);
+      const skip = !chk || chk.skip !== false;
+      r.items.forEach((it) => { it.done = done.has(it.key); it.sel = !(it.done && skip); });
+      lot = { r, filter: "all" };
+      renderLot();
+    }
+    const tileHtml = (it) => `<button class="tile ${it.sel ? "on" : ""}" type="button" data-i="${it.index - 1}" aria-pressed="${it.sel}" aria-label="${it.type === "video" ? "Vídeo" : "Imagem"} ${it.index} de ${it.total}${it.done ? ", já baixada" : ""}">
+        ${it.thumb ? `<img src="${esc(it.thumb)}" alt="" loading="lazy" draggable="false">` : `<span class="ph">${it.type === "video" ? "▶" : "▢"}</span>`}
+        <span class="ck"></span><span class="num">${it.index}</span>
+        ${it.type === "video" ? `<span class="badge">▶ ${it.duration ? fmtDur(it.duration) : "Vídeo"}</span>` : ""}
+        ${it.w && it.h ? `<span class="res">${it.w}×${it.h}</span>` : ""}
+        ${it.done ? `<span class="dn">Já baixada</span>` : ""}</button>`;
+    function renderLot() {
+      if (!lot) return;
+      const { r, filter } = lot;
+      const nImg = r.items.filter((i) => i.type === "image").length, nVid = r.items.length - nImg;
+      const shown = r.items.filter((it) => filter === "all" || it.type === filter);
+      const sel = r.items.filter((i) => i.sel);
+      const kind = { story: "Story", highlight: "Destaque" }[r.post.kind] || (r.items.length > 1 && NET === "instagram" ? "Carrossel" : "Post");
+      const counts = [nImg && `${nImg} ${nImg === 1 ? "imagem" : "imagens"}`, nVid && `${nVid} ${nVid === 1 ? "vídeo" : "vídeos"}`].filter(Boolean).join(" e ");
+      const who = r.post.author ? `@${String(r.post.author).replace(/^@/, "")}` : (r.post.authorName || NET_NAME || "Post");
+      const where = NET_NAME ? `Salva em ${NET_NAME} › ${[nImg && "Imagens", nVid && "Vídeos"].filter(Boolean).join(" e ")}` : "";
+      lotEl.innerHTML = `<div class="head"><div class="t"><b>${esc(who)}</b><span>${esc(`${kind} · ${counts}`)}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
+        ${r.post.text && r.post.kind === "post" ? `<div class="cap">${esc(r.post.text.slice(0, 220))}</div>` : ""}
+        <div class="bar"><div class="chips">${(nImg && nVid ? [["all", "Tudo"], ["image", `Imagens · ${nImg}`], ["video", `Vídeos · ${nVid}`]] : [])
+          .map(([k, l]) => `<button class="chip ${k === filter ? "on" : ""}" type="button" data-f="${k}">${l}</button>`).join("")}</div>
+          <button class="lnk" type="button" data-all>${shown.length && shown.every((i) => i.sel) ? "Desmarcar todas" : "Marcar todas"}</button></div>
+        <div class="grid" role="group" aria-label="Mídias">${shown.map(tileHtml).join("")}</div>
+        <div class="foot"><span class="muted">${esc(where)}</span><button class="go" type="button" data-go ${sel.length ? "" : "disabled"}>${sel.length ? `Baixar ${sel.length}` : "Nada selecionado"}</button></div>`;
+      placeLot();
+    }
+    lotEl.addEventListener("click", async (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      e.stopPropagation();
+      if (b.hasAttribute("data-x")) return closeAll();
+      if (!lot) return;
+      if (b.dataset.i !== undefined) { const it = lot.r.items[Number(b.dataset.i)]; if (it) it.sel = !it.sel; return renderLot(); }
+      if (b.dataset.f) { lot.filter = b.dataset.f; return renderLot(); }
+      if (b.hasAttribute("data-all")) {
+        const shown = lot.r.items.filter((it) => lot.filter === "all" || it.type === lot.filter);
+        const on = !shown.every((i) => i.sel);
+        shown.forEach((i) => (i.sel = on));
+        return renderLot();
+      }
+      if (b.hasAttribute("data-go")) {
+        const picked = lot.r.items.filter((i) => i.sel);
+        if (!picked.length) return;
+        b.textContent = "Enviando…"; b.disabled = true;
+        const res = await sendItems(lot.r, picked);
+        closeAll(); flashResult(res);
+      }
+    });
+
+    // Alt+S: salva a mídia que está sob o mouse (imagem ou vídeo), sem clicar no botão
+    function mediaAt(x, y) {
+      if (x < 0) return null;
+      const vids = allVideos.length ? visibleVideos().filter((v) => inside(v.getBoundingClientRect(), x, y)) : [];
+      return vids[vids.length - 1] || imageAt(x, y, true);
+    }
+    document.addEventListener("keydown", async (e) => {
+      if (e.code !== "KeyS" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || social.shortcut === false) return;
+      const el = e.composedPath()[0] || e.target;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""))) return;
+      const t = mediaAt(px, py);
+      if (!t) return;
+      e.preventDefault(); e.stopPropagation();
+      closeAll(); show(t);
+      if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
+      if (await useSocial(t)) return socialSave(t);
+      quickVideo();
+    }, true);
 
     async function openPanel(p, known) {
       panelOpen = true; panel.style.display = "flex";

@@ -313,6 +313,8 @@ class VortexService:
         tg_res = self._add_telegram(data)
         if tg_res is not None:
             return tg_res
+        if isinstance(data.get("batch"), list):
+            return self._add_post_media(data)
         mode = data.get("mode") if data.get("mode") in ("video", "http") else "auto"
         common = dict(kind=mode, quality=quality, container=container, category=category, save_dir=save_dir,
                       referer=str(data.get("referer") or (data.get("page") if mode == "http" else "") or ""),
@@ -335,6 +337,58 @@ class VortexService:
                                 convert=str(data.get("convert") or ""),
                                 proxy=tor.proxy_for(data, str(data.get("url") or ""), self.settings), **common)
         return {"id": item.id}
+
+    def _add_post_media(self, data: dict) -> dict:
+        """Mídias de um post de rede social (imagem, carrossel, story), escolhidas no botão ou no painel de lote.
+
+        Imagens e vídeos diretos são baixados pelo motor HTTP com o nome "@autor - resumo (2 de 5).jpg"; vídeos que
+        precisam do yt-dlp (ex.: X) vão pelo motor de vídeo. O que já foi baixado não baixa de novo (Configurações ›
+        Redes sociais), a não ser que o item venha marcado com "force"."""
+        post = {k: str(v or "")[:5000] for k, v in dict(data.get("post") or {}).items()
+                if k in ("url", "author", "authorName", "text", "id", "title", "pageTitle", "kind")}
+        post_url = post.get("url") or str(data.get("page") or data.get("url") or "")
+        post["url"] = post_url
+        entries = [e for e in data.get("batch") or [] if isinstance(e, dict)][:200]
+        keys = [str(e.get("key") or "")[:200] for e in entries]
+        skip = bool(self.settings.get("social_skip_dupes", True))
+        done = set(self.manager.downloaded_keys(keys)) if skip else set()
+        ids, skipped = [], 0
+        for e, key in zip(entries, keys):
+            url = str(e.get("url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")) or len(url) > 8192:
+                continue
+            if key and key in done and not e.get("force"):
+                skipped += 1
+                continue
+            try:
+                index, total = max(1, int(e.get("index") or 1)), max(1, int(e.get("total") or 1))
+            except (TypeError, ValueError):
+                index, total = 1, 1
+            via = "video" if e.get("via") == "video" else "http"
+            is_video = e.get("type") == "video"
+            meta = {"page_url": post_url, "thumbnail": str(e.get("thumb") or "")[:4096], "id": key,
+                    "caption": post.get("text", ""), "uploader": post.get("author", ""),
+                    "page_title": post.get("pageTitle", "")[:300]}
+            filename = ""
+            if via == "http":
+                ext = str(e.get("ext") or "") or file_ext(name_from_url(url)) or ("mp4" if is_video else "jpg")
+                filename = naming.post_media_name(post, index, total, ext)
+                meta["title"] = filename.rsplit(".", 1)[0]
+            item = self.manager.add(url, filename=filename, kind=via, meta=meta,
+                                    referer=post_url if via == "http" else "", user_agent=str(data.get("userAgent") or ""),
+                                    start_now=data.get("startNow", True) is not False,
+                                    proxy=tor.proxy_for(data, url, self.settings))
+            ids.append(item.id)
+            if key:
+                done.add(key)
+        return {"ok": True, "ids": ids, "count": len(ids), "skipped": skipped,
+                "duplicate": not ids and skipped > 0}
+
+    def bridge_check(self, data: dict) -> dict:
+        """Quais mídias (pela chave) já foram baixadas: o painel de lote marca e desmarca essas."""
+        keys = [str(k)[:200] for k in (data.get("keys") or [])][:500]
+        return {"ok": True, "done": self.manager.downloaded_keys(keys),
+                "skip": bool(self.settings.get("social_skip_dupes", True))}
 
     def _add_telegram(self, data: dict) -> dict | None:
         url = str(data.get("url") or "").strip()
@@ -369,8 +423,13 @@ class VortexService:
         self._mark_seen(str(data.get("url") or ""))
         res = self.add(data, from_browser=True)
         if not data.get("silent") and (res.get("id") or res.get("ids")) and not res.get("duplicate"):
-            self.push("browser_added", {"name": data.get("filename") or data.get("meta", {}).get("title")
-                                        or name_from_url(str(data.get("url")))})
+            if isinstance(data.get("batch"), list):
+                n = len(res.get("ids") or [])
+                author = str((data.get("post") or {}).get("author") or "").lstrip("@")
+                name = (f"{n} mídias" if n > 1 else "1 mídia") + (f" de @{author}" if author else "")
+            else:
+                name = data.get("filename") or data.get("meta", {}).get("title") or name_from_url(str(data.get("url")))
+            self.push("browser_added", {"name": name})
             if not self.ui_focused:
                 self._call(self.on_show_mini)
         return res
@@ -396,8 +455,12 @@ class VortexService:
             key = {"Tor Browser": "tor", "Firefox": "firefox"}.get(browser)
             if key and str(data.get("version") or "") != VERSION:
                 self.push("extension_outdated", {"browser": browser, "key": key, "version": str(data.get("version") or "")})
-        return {"ok": True, "ask": bool(self.settings.get("ask_video_options")),
-                "alwaysBest": bool(self.settings.get("always_best")), "categories": self.info()["categories"]}
+        s = self.settings
+        return {"ok": True, "ask": bool(s.get("ask_video_options")),
+                "alwaysBest": bool(s.get("always_best")), "categories": self.info()["categories"],
+                "social": {"imageButton": bool(s.get("social_image_button", True)), "shortcut": bool(s.get("social_shortcut", True)),
+                           "skipDupes": bool(s.get("social_skip_dupes", True)), "captions": bool(s.get("social_captions", True)),
+                           "folders": bool(s.get("social_folders", True))}}
 
     def bridge_hint(self, data: dict) -> dict:
         """A extensão avisa: o usuário abriu o menu do botão direito numa imagem (talvez vá copiar o endereço)."""
@@ -530,10 +593,14 @@ class VortexService:
             data = {"id": dup.id, "name": dup.display_name, "site": site, "already": True}
         else:
             cats = self.settings.get("categories") or {}
+            social = self.manager.social_folder_for(str(hint.get("page") or ""), url)
+            m = re.search(r"pbs\.twimg\.com/media/([\w-]+)", url)
             res = self.add({"url": url, "mode": "http", "page": hint.get("page") or "", "referer": hint.get("referer") or "",
                             "cookies": hint.get("cookies") or "", "userAgent": hint.get("userAgent") or "",
-                            "network": hint.get("network") or "", "category": "Imagens" if "Imagens" in cats else "",
-                            "meta": {"page_title": str(hint.get("title") or "")[:300], "page_url": hint.get("page") or ""}})
+                            "network": hint.get("network") or "",
+                            "category": "" if social else ("Imagens" if "Imagens" in cats else ""),
+                            "meta": {"page_title": str(hint.get("title") or "")[:300], "page_url": hint.get("page") or "",
+                                     "id": f"x:{m.group(1)}" if m else ""}})
             item = self.manager.get(res.get("id", ""))
             if item:
                 self._quiet.add(item.id)

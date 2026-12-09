@@ -39,6 +39,8 @@ class DownloadItem:
         "thumbnail": "", "site": "", "uploader": "", "duration": 0, "video_id": "", "refresh_pending": False,
         "page_title": "", "started_at": 0.0, "convert": "", "thumb_local": False, "proxy": "",
         "tg": None,   # mensagem do Telegram: {"username"|"channel"|"chat"|"user"|..., "msg": id}
+        "social": "",    # pasta da rede social (Instagram, X…): Vortex\<rede>\<tipo>
+        "caption": "",   # legenda do post, salva num .txt ao lado (Configurações › Redes sociais)
     }
 
     def __init__(self, **kw):

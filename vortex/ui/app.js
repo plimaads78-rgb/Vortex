@@ -1216,7 +1216,7 @@ function tgPane(el) {
 async function openSettings(tab = "geral") {
   const s = await call("settings_get"); if (!s) return;
   const info = (await call("info")) || S.info;
-  const TABS = [["geral", "Geral"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["telegram", "Telegram"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
+  const TABS = [["geral", "Geral"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["redes", "Redes sociais"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["telegram", "Telegram"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
   const sw = (key, title, desc = "") => `<label class="switch"><span class="txt"><b>${title}</b>${desc ? `<span>${desc}</span>` : ""}</span><input type="checkbox" data-k="${key}" ${s[key] ? "checked" : ""}></label>`;
   const sel = (key, opts, val) => `<select class="input" data-k="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const cats = Object.entries(s.categories || {});
@@ -1264,6 +1264,12 @@ async function openSettings(tab = "geral") {
       <div class="section-title">CATEGORIAS</div><div class="dim" style="font-size:12px">Cada categoria é uma pasta. O arquivo vai para a categoria da sua extensão; o resto vai para Outros.</div>
       <div class="grid-table" id="cats">${cats.map(([n, e]) => catRow(n, e.join(", "))).join("")}</div>
       <div><button class="btn sm" data-x="add-cat">Adicionar categoria</button></div>`,
+    redes: `<div class="notice info"><strong>Imagens, carrosséis e stories</strong>No Instagram, X, Facebook, Threads, Reddit, Bluesky, Pinterest e Tumblr, o botão do Vortex aparece também sobre as imagens dos posts. O botão de grade abre a prévia de todas as mídias do post para baixar em lote.</div>
+      <div>${sw("social_image_button", "Botão “Salvar imagem” e lote com prévia", "Sobre as imagens dos posts: salva na resolução original. O botão de grade mostra todas as mídias do post (carrossel, álbum, story, destaque) para escolher o que baixar.")}
+      ${sw("social_folders", "Pasta própria para cada rede", "Separa por rede e por tipo: Vortex\\Instagram\\Imagens, Vortex\\Instagram\\Vídeos, Vortex\\X\\Imagens… Uma pasta escolhida na hora ou num perfil por site continua valendo.")}
+      ${sw("social_skip_dupes", "Não baixar de novo o que já baixou", "Mídias já baixadas aparecem como “Já baixada” na prévia e ficam desmarcadas. Para baixar de novo, é só marcar.")}
+      ${sw("social_captions", "Salvar a legenda do post", "Grava a legenda e o link do post num arquivo .txt com o mesmo nome das mídias, na mesma pasta.")}
+      ${sw("social_shortcut", "Atalho Alt+S", "Com o mouse sobre uma imagem ou um vídeo, Alt+S salva na hora, sem clicar no botão.")}</div>`,
     navegador: `<div class="notice info"><strong>${S.paired ? "Extensão conectada" : "Extensão ainda não conectada"}</strong>A extensão mostra o botão sobre os vídeos, lista as mídias da página e envia os downloads para o Vortex.<div class="acts"><button class="btn sm primary" data-x="browsers">Instalar nos navegadores…</button></div></div>
       <div class="field"><label>Proxy da rede Tor (downloads vindos do Tor Browser e links .onion)</label><input class="input mono" data-k="tor_proxy" value="${esc(s.tor_proxy || "socks5h://127.0.0.1:9150")}"></div>
       <div class="dim" style="font-size:12px">9150 é a porta do Tor Browser aberto; use 9050 se você roda o serviço Tor separado.</div>

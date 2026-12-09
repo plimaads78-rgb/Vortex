@@ -152,6 +152,26 @@ class DownloadManager:
             last["folder"] = folder
         self.settings.set("last", last)
 
+    def social_folder_for(self, *urls: str) -> str:
+        """Pasta da rede social (Configurações › Redes sociais › Pasta própria para cada rede)."""
+        if not self.settings.get("social_folders", True):
+            return ""
+        return naming.social_folder(*urls)
+
+    def downloaded_keys(self, keys) -> list:
+        """Mídias de posts já baixadas (arquivo ainda existe), pela chave estável de cada uma."""
+        want = {str(k) for k in keys if k}
+        if not want:
+            return []
+        found = set()
+        with self.lock:
+            for item in self.items:
+                if item.video_id in want and item.status == "completed" and item.save_path and Path(item.save_path).exists():
+                    found.add(item.video_id)
+                elif item.video_id in want and item.status in ("queued", "downloading", "scheduled", "paused"):
+                    found.add(item.video_id)
+        return sorted(found)
+
     def find_duplicate(self, url: str, video_id: str = "") -> DownloadItem | None:
         with self.lock:
             for item in reversed(self.items):
@@ -188,6 +208,9 @@ class DownloadManager:
         item.proxy = proxy
         if kind == "telegram":
             item.tg = dict(meta.get("tg") or {}) or None
+        item.caption = str(meta.get("caption") or "")[:5000]
+        prof = self.profile_for(url) or self.profile_for(item.page_url)
+        social = "" if category or (prof and prof.get("category")) or kind == "telegram" else self.social_folder_for(url, item.page_url)
         if item.convert and kind == "video" and not quality:
             quality = {"leve": "480", "equilibrada": "720"}.get(str(self.settings.get("gif_quality")), "1080")
             container = "mp4"
@@ -200,14 +223,15 @@ class DownloadManager:
                 item.container = last.get("audio_container") or "mp3"
             elif item.video_quality != "audio" and (not item.container or item.container in AUDIO_CONTAINERS):
                 item.container = last.get("video_container") or "mp4"
-            item.dest_category = category or choice["category"]
+            item.dest_category = "" if social else (category or choice["category"])
+            item.social = social
             item.category = item.dest_category or ("Músicas" if item.video_quality == "audio" else "Vídeos")
         elif kind == "telegram":
             item.dest_category = category or "Telegram"
             item.category = category_for(item.title or guess, self.settings.get("categories")) if item.title else "Vídeos"
         else:
-            prof = self.profile_for(url) or self.profile_for(item.page_url)
             item.dest_category = category or (prof.get("category") if prof else "")
+            item.social = social
             item.category = item.dest_category or category_for(guess, self.settings.get("categories"))
         item.temp_dir = str(self.temp_root() / item.id)
         if scheduled_at and scheduled_at > time.time():
@@ -430,10 +454,11 @@ class DownloadManager:
         name = sanitize_filename(item.filename or temp_file.name)
         if self.settings.get("prefix_datetime"):
             name = f"{datetime_prefix(now)} - {name}"
-        folder = destination_dir(self.settings, name, item.save_dir or None, item.dest_category)
+        folder = destination_dir(self.settings, name, item.save_dir or None, item.dest_category, item.social)
         folder.mkdir(parents=True, exist_ok=True)
         dest = unique_path(folder / name)
         shutil.move(str(temp_file), str(dest))
+        self._write_caption(item, dest)
         use_server = self.settings.get("timestamp_mode") == "server" and item.last_modified
         stamp(dest, item.last_modified if use_server else now)
         shutil.rmtree(item.temp_dir, ignore_errors=True)
@@ -446,6 +471,19 @@ class DownloadManager:
         item.cookies = ""
         item.completed_at = now
         item.status = "completed"
+
+    def _write_caption(self, item: DownloadItem, dest: Path):
+        """Legenda do post num .txt ao lado da mídia (uma vez por post: as outras mídias do carrossel reaproveitam)."""
+        text = (item.caption or "").strip()
+        if not text or not self.settings.get("social_captions", True):
+            return
+        try:
+            txt = dest.with_name(naming.caption_file_stem(dest.stem) + ".txt")
+            if not txt.exists():
+                link = item.page_url or item.url
+                txt.write_text(f"{text}\n\n{link}\n", encoding="utf-8")
+        except OSError:
+            log.warning("não foi possível salvar a legenda de %s", dest.name)
 
     def _make_thumb(self, item: DownloadItem):
         if thumbs.make(item, find_ffmpeg(self.settings)):

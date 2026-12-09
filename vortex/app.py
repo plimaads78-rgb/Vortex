@@ -50,7 +50,7 @@ def main():
     server = BridgeServer(settings, on_add=service.bridge_add, on_show=service.show_request,
                           on_probe=service.bridge_probe, on_pair=service.request_pair,
                           on_prefs=service.bridge_prefs, media_path=service.media_path,
-                          media_key=service.media_key, on_hint=service.bridge_hint)
+                          media_key=service.media_key, on_hint=service.bridge_hint, on_check=service.bridge_check)
     try:
         server.start()
         service.media_base = f"http://127.0.0.1:{port}"
@@ -123,6 +123,7 @@ def selftest() -> int:
     run("extension_folder", lambda: str(_extension_dir()))
     run("sparse_file", _sparse_check)
     run("naming", lambda: _naming_check())
+    run("social", lambda: _social_check())
     run("telegram", _telegram_check)
     run("below_normal_priority", lambda: __import__("vortex.winapi", fromlist=["x"]).lower_priority())
     if "--network" in sys.argv:
@@ -289,6 +290,33 @@ def _naming_check():
     if got != "@brasilparalelo - Por que a história importa #historia":
         raise AssertionError(got)
     return got
+
+
+def _social_check():
+    """Redes sociais: nome das mídias de um post, pasta de cada rede e o .txt da legenda."""
+    from pathlib import PurePath
+    from . import naming
+    from .config import DEFAULT_CATEGORIES
+    from .utils import destination_dir
+    post = {"url": "https://www.instagram.com/p/ABC/", "author": "perfil", "text": "Dia de sol #praia", "id": "ABC"}
+    name = naming.post_media_name(post, 2, 5, "jpg")
+    if name != "@perfil - Dia de sol #praia (2 de 5).jpg":
+        raise AssertionError(name)
+    folders = [naming.social_folder(u) for u in ("https://www.instagram.com/p/x/", "https://x.com/a/status/1",
+                                                  "https://pbs.twimg.com/media/a", "https://example.com/")]
+    if folders != ["Instagram", "X", "X", ""]:
+        raise AssertionError(folders)
+    conf = {"download_dir": "C:/Vortex", "categories": DEFAULT_CATEGORIES}
+
+    class _S:
+        def get(self, k, d=None):
+            return conf.get(k, d)
+    dest = destination_dir(_S(), name, None, "", "Instagram")
+    if PurePath(dest).parts[-2:] != ("Instagram", "Imagens"):
+        raise AssertionError(str(dest))
+    if naming.caption_file_stem("@perfil - Dia de sol #praia (2 de 5)") != "@perfil - Dia de sol #praia":
+        raise AssertionError("legenda")
+    return {"name": name, "folder": str(PurePath(*PurePath(dest).parts[-2:]))}
 
 
 def _probe(url):

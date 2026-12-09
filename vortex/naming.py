@@ -15,6 +15,20 @@ SOCIAL_HOSTS = (
 SOCIAL_EXTRACTORS = ("twitter", "instagram", "tiktok", "facebook", "threads", "reddit", "kwai", "pinterest",
                      "bluesky", "tumblr", "snapchat", "linkedin")
 
+# Pasta própria de cada rede (Configurações › Redes sociais): Vortex\Instagram\Imagens, Vortex\X\Vídeos…
+SOCIAL_FOLDERS = (
+    (("instagram.com", "cdninstagram.com"), "Instagram"),
+    (("x.com", "twitter.com", "twimg.com"), "X"),
+    (("facebook.com", "fb.watch"), "Facebook"),
+    (("threads.net", "threads.com"), "Threads"),
+    (("reddit.com", "redd.it"), "Reddit"),
+    (("bsky.app",), "Bluesky"),
+    (("pinterest.com", "pinterest.com.br", "pin.it", "pinimg.com"), "Pinterest"),
+    (("tumblr.com",), "Tumblr"),
+    (("tiktok.com",), "TikTok"),
+    (("kwai.com",), "Kwai"),
+)
+
 SUMMARY_MAX = 60      # caracteres do resumo
 NAME_MAX = 120        # nome inteiro, sem a extensão
 
@@ -39,6 +53,18 @@ def host_of(url: str) -> str:
         return (urlparse(url).hostname or "").lower().removeprefix("www.")
     except ValueError:
         return ""
+
+
+def social_folder(*urls: str) -> str:
+    """Nome da pasta da rede social do primeiro endereço reconhecido ("" quando nenhum é de rede social)."""
+    for url in urls:
+        host = host_of(url) if "://" in str(url or "") else str(url or "").lower().removeprefix("www.")
+        if not host:
+            continue
+        for hosts, folder in SOCIAL_FOLDERS:
+            if any(host == h or host.endswith("." + h) for h in hosts):
+                return folder
+    return ""
 
 
 def is_social(url: str = "", extractor: str = "") -> bool:
@@ -84,7 +110,8 @@ def clean_page_title(page_title: str) -> str:
             break
         tail = m.group(0).strip(" |-–—·:").lower()
         if re.search(r"\.(com|io|net|org|tv|br|to|me|cc)\b|tube|hub|youtube|vimeo|"
-                     r"assistir|online|hd\b|grátis|gratis|watch|free", tail):
+                     r"assistir|online|hd\b|grátis|gratis|watch|free|"
+                     r"pinterest|instagram|facebook|reddit|tumblr|threads|bluesky|^x$|twitter|tiktok", tail):
             t = t[:m.start()].strip()
         else:
             break
@@ -157,6 +184,29 @@ def build(info: dict, page_url: str = "", page_title: str = "") -> str:
         if name:
             return win_safe(name)
     return win_safe(page_name(info, page_title))
+
+
+def post_media_name(post: dict, index: int = 1, total: int = 1, ext: str = "") -> str:
+    """Nome de uma mídia de post (imagem ou vídeo direto): "@autor - resumo #tags (2 de 5).jpg"."""
+    info = {"uploader_id": post.get("author") or "", "uploader": post.get("authorName") or post.get("author") or "",
+            "description": post.get("text") or "", "title": post.get("title") or "", "id": post.get("id") or ""}
+    base = social_name(info) or page_name({"title": post.get("title") or ""}, post.get("pageTitle") or "")
+    if not base:
+        site = social_folder(post.get("url") or "") or "Post"
+        base = f"{site} {post.get('id') or ''}".strip()
+    if total > 1:
+        piece = f" ({index} de {total})"
+        base = _cut(base, NAME_MAX - len(piece)) + piece
+    ext = re.sub(r"[^a-z0-9]", "", str(ext or "").lower())[:5]
+    return win_safe(base) + (f".{ext}" if ext else "")
+
+
+_PART = re.compile(r"\s\(\d+ de \d+\)$")
+
+
+def caption_file_stem(media_stem: str) -> str:
+    """Nome do .txt da legenda: o da mídia sem o "(2 de 5)"."""
+    return _PART.sub("", media_stem).strip() or media_stem
 
 
 def for_direct_file(current: str, page_title: str) -> str:

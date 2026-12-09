@@ -30,6 +30,14 @@ ao Releases. O arquivo `.sha256` ao lado do instalador permite conferir a integr
 - Botão **Baixar** que surge no canto do vídeo que você escolher, com painel de qualidade e formato.
 - Em feeds (X, Instagram, TikTok e outros), baixa sempre o vídeo do post em que você clicou.
 - "Copiar endereço da imagem" baixa a imagem na hora; "Salvar imagem como" continua no navegador.
+- Atalho **Alt+S**: salva a imagem ou o vídeo que está sob o mouse.
+
+**Redes sociais**
+- Instagram, X, Facebook, Threads, Reddit, Bluesky, Pinterest e Tumblr: **Salvar imagem** sobre as imagens dos posts,
+  na resolução original.
+- Prévia de todas as mídias do post (carrossel, álbum, story, destaque) para baixar em lote, marcando o que quiser.
+- Pasta própria por rede e por tipo (`Instagram\Imagens`, `X\Vídeos`…), nomes `@autor - resumo (2 de 5).jpg`,
+  legenda num `.txt` e nada baixado duas vezes. Tudo ajustável em Configurações › Redes sociais.
 
 **Telegram**
 - Sua conta do Telegram dentro do Vortex (QR code ou telefone), com chave de aplicativo própria (my.telegram.org).

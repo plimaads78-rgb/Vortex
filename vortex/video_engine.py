@@ -414,6 +414,10 @@ class VideoDownloader:
                 self.nice_name = ""
             if self.nice_name:
                 self.item.title = self.nice_name
+            # legenda do post (redes sociais): vira um .txt ao lado do vídeo, se ligado em Configurações › Redes sociais
+            if not getattr(self.item, "caption", "") and naming.is_social(self.item.page_url or self.item.url,
+                                                                         str(info.get("extractor_key") or "")):
+                self.item.caption = str(info.get("description") or "")[:5000]
         if info.get("title") and not self.item.title:
             self.item.title = info["title"]
         if not self.item.thumbnail:

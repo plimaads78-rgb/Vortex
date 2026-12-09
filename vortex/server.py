@@ -182,6 +182,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, bridge.on_prefs(data))
             if route == "/hint":
                 return self._send(200, bridge.on_hint(data) or {"ok": True})
+            if route == "/check":
+                return self._send(200, bridge.on_check(data) or {"ok": True, "done": []})
             if route == "/show":
                 bridge.on_show(data) if data else bridge.on_show()
                 return self._send(200, {"ok": True})
@@ -192,12 +194,13 @@ class _Handler(BaseHTTPRequestHandler):
 
 class BridgeServer:
     def __init__(self, settings, on_add, on_show, on_probe=None, on_pair=None, on_prefs=None,
-                 media_path=None, media_key: str = "", on_hint=None):
+                 media_path=None, media_key: str = "", on_hint=None, on_check=None):
         self.settings = settings
         self.media_path = media_path
         self.media_key = media_key
         self.on_prefs = on_prefs or (lambda data=None: {"ok": True})
         self.on_hint = on_hint or (lambda data: {"ok": True})
+        self.on_check = on_check or (lambda data: {"ok": True, "done": []})
         self.on_add = on_add
         self.on_show = on_show
         self.on_probe = on_probe or (lambda data: {"ok": False})

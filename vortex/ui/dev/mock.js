@@ -23,7 +23,8 @@
     ask_video_options: true, always_best: false, remember_choices: true, last: { quality: "1080", video_container: "mp4", audio_container: "mp3", folder: "" },
     site_profiles: [{ label: "YouTube", match: "youtube.com, youtu.be", quality: "1080", container: "mp4", category: "", enabled: true }],
     cookies_browser: "none", cookies_file: "", timestamp_mode: "download", prefix_datetime: false, server_port: 47321, token: "x8Kq2-demo-token", confirm_browser_downloads: false,
-    schedule_enabled: false, schedule_start: "02:00", schedule_stop: "07:00", schedule_days: [0, 1, 2, 3, 4, 5, 6], on_queue_done: "nothing", engine_auto_update: true, extension_paired: true };
+    schedule_enabled: false, schedule_start: "02:00", schedule_stop: "07:00", schedule_days: [0, 1, 2, 3, 4, 5, 6], on_queue_done: "nothing", engine_auto_update: true, extension_paired: true,
+    social_image_button: true, social_folders: true, social_skip_dupes: true, social_captions: true, social_shortcut: true };
   const step = () => {
     for (const it of items) {
       if (it.status !== "downloading") { it.speed = 0; it.eta = null; continue; }
@@ -37,7 +38,7 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.2.1", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.3.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },

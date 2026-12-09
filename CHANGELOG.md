@@ -1,6 +1,6 @@
 # Registro de mudanças
 
-## 1.5.0 — não publicada
+## 1.5.0 — 09/12/2026
 
 **Instagram**
 - Stories, destaques, reels e vídeos de posts agora são lidos pela mesma API que o próprio Instagram usa na página,

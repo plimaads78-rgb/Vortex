@@ -46,7 +46,7 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.5.1", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.5.2", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },

@@ -3,9 +3,26 @@
   if (window.__vortexOverlay) return;
   window.__vortexOverlay = true;
 
+  /* Depois de uma atualização, a cópia antiga deste script continua na página aberta, mas desligada da extensão
+     (o navegador corta a ligação). O fundo da extensão injeta a versão nova nas abas abertas: ela avisa a antiga, que
+     sai de cena, e remove o botão antigo. Assim nenhuma aba fica com um botão "morto" acusando versão antiga. */
+  document.dispatchEvent(new CustomEvent("vortex-takeover"));
+  for (const el of document.querySelectorAll("vortex-overlay")) el.remove();
+  const life = new AbortController();
+  const LC = { capture: true, signal: life.signal }, L = { signal: life.signal };
+  const hostEls = [];
+  document.addEventListener("vortex-takeover", () => { life.abort(); for (const el of hostEls) el.remove(); }, { once: true });
+
   const MIN_W = 240, MIN_H = 135;
   const IS_TOP = window === window.top;
-  const send = (msg) => new Promise((res) => { try { chrome.runtime.sendMessage(msg, res); } catch { res(null); } });
+  // false quando a extensão foi atualizada/recarregada e esta cópia do script ficou para trás (sem ligação com ela)
+  const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch { return false; } };
+  const send = (msg) => new Promise((res) => {
+    if (!alive()) return res(null);
+    try { chrome.runtime.sendMessage(msg, (r) => { try { void chrome.runtime.lastError; } catch { /* */ } res(r); }); } catch { res(null); }
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const UPDATED_TEXT = "O Vortex foi atualizado depois que esta página abriu. Recarregue a página (F5) para usar a versão nova do botão.";
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = (n) => { if (!n) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return i ? `${n.toFixed(n < 10 ? 2 : 1).replace(".", ",")} ${u[i]}` : `${n} B`; };
   const SVG = (d, w = 14) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -23,7 +40,7 @@
     if (!img) return;
     const urls = [...new Set([img.currentSrc, img.src].filter((u) => u && /^https?:/i.test(u)))];
     if (urls.length) send({ type: "ctx-image", urls, page: pageUrl() });
-  }, true);
+  }, LC);
 
   /* ---------------------------------------------------------- arquivos linkados na página */
   if (IS_TOP) {
@@ -54,7 +71,8 @@
       if (pending.length > 400) pending = [document.body || document.documentElement];
       clearTimeout(t); t = setTimeout(flush, 1500);
     });
-    setTimeout(() => { pending = [document.documentElement]; flush(); obs.observe(document.documentElement, { childList: true, subtree: true }); }, 1200);
+    setTimeout(() => { if (life.signal.aborted) return; pending = [document.documentElement]; flush(); obs.observe(document.documentElement, { childList: true, subtree: true }); }, 1200);
+    life.signal.addEventListener("abort", () => obs.disconnect());
   }
 
   /* ---------------------------------------------------------- feeds: o vídeo pertence a um post, não à página */
@@ -219,6 +237,37 @@
     for (const c of code.length > 28 ? code.slice(0, code.length - 28) : code) { const i = A.indexOf(c); if (i < 0) return ""; id = id * 64n + BigInt(i); }
     return id.toString();
   }
+  function igCodeOf(pk) {      // número da mídia → código do link (/p/CODIGO/)
+    const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let n; try { n = BigInt(String(pk || "").split("_")[0]); } catch { return ""; }
+    if (n <= 0n) return "";
+    let out = "";
+    while (n > 0n) { out = A[Number(n % 64n)] + out; n /= 64n; }
+    return out;
+  }
+  // Manifesto DASH do vídeo: as qualidades altas (ex.: 1080p) vêm só aqui, com vídeo e áudio separados
+  function igDash(xml, duration) {
+    if (typeof xml !== "string" || !/<MPD/i.test(xml)) return null;
+    let doc;
+    try { doc = new DOMParser().parseFromString(xml, "application/xml"); } catch { return null; }
+    if (!doc || doc.getElementsByTagName("parsererror").length) return null;
+    const out = { video: [], audio: [] };
+    const fps = (v) => { if (!v) return 0; const [a, b] = String(v).split("/").map(Number); return b ? Math.round(a / b) : Math.round(a) || 0; };
+    for (const r of doc.getElementsByTagName("Representation")) {
+      const set = r.parentElement;
+      const at = (k) => r.getAttribute(k) || (set && set.getAttribute(k)) || "";
+      const base = (r.getElementsByTagName("BaseURL")[0]?.textContent || "").trim();
+      if (!/^https:\/\//.test(base)) continue;
+      const kind = `${at("mimeType")} ${at("contentType")}`;
+      const tbr = Math.round((Number(r.getAttribute("bandwidth")) || 0) / 1000);
+      const size = tbr && duration ? Math.round((tbr * 1000 / 8) * duration) : 0;
+      if (/video/.test(kind)) out.video.push({ url: base, w: Number(at("width")) || 0, h: Number(at("height")) || 0, fps: fps(at("frameRate")), tbr, size, codecs: at("codecs") });
+      else if (/audio/.test(kind)) out.audio.push({ url: base, tbr, size, codecs: at("codecs") });
+    }
+    out.video = out.video.filter((v) => v.h > 0).sort((a, b) => b.h * b.w - a.h * a.w || b.tbr - a.tbr);
+    out.audio.sort((a, b) => b.tbr - a.tbr);
+    return out.video.length ? out : null;
+  }
   function igParse(it) {
     const list = it.carousel_media && it.carousel_media.length ? it.carousel_media : [it];
     return list.map((m) => {
@@ -231,7 +280,9 @@
       const versions = isVid ? [...(m.video_versions || [])].filter((c) => c && c.url).sort((a, b) => (b.width * b.height) - (a.width * a.height))
         .filter((c) => { const k = Math.min(c.width || 0, c.height || 0); if (seenH.has(k)) return false; seenH.add(k); return true; })
         .map((c) => ({ url: c.url, w: c.width || 0, h: c.height || 0 })) : [];
-      return { key: `ig:${String(m.pk || m.id || "").split("_")[0]}`, type: isVid ? "video" : "image", via: "http", versions,
+      const pk = String(m.pk || m.id || "").split("_")[0];
+      return { key: `ig:${pk}`, type: isVid ? "video" : "image", via: "http", versions, code: m.code || igCodeOf(pk),
+        dash: isVid ? igDash(m.video_dash_manifest, Number(m.video_duration) || 0) : null,
         url: isVid ? vid.url : best.url, thumb: small.url || best.url || "", ext: isVid ? "mp4" : extOf(best.url || "", "jpg"),
         w: (isVid ? vid.width : best.width) || 0, h: (isVid ? vid.height : best.height) || 0,
         duration: Number(m.video_duration) || 0, base: baseOf(best.url || ""), taken: m.taken_at || 0 };
@@ -331,6 +382,56 @@
     }
     if (id) igUserIds.set(user, id);
     return id;
+  }
+
+  /* --- YouTube: as qualidades vêm dos dados do próprio player da página (na hora). O yt-dlp só entra no download.
+     Chrome/Edge/Opera: o fundo da extensão lê o player no "mundo" da página (chrome.scripting); Firefox: wrappedJSObject.
+     Qualquer dúvida (outro vídeo, ao vivo, protegido, sem dados) → análise completa de sempre. */
+  const YT = /(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(location.hostname);
+  function ytIdOf(u) {
+    try {
+      const x = new URL(u, location.href);
+      const v = x.searchParams.get("v");
+      if (v && /^[\w-]{11}$/.test(v)) return v;
+      const m = /^\/(?:shorts|embed|live|v)\/([\w-]{11})/.exec(x.pathname);
+      return m ? m[1] : "";
+    } catch { return ""; }
+  }
+  const YT_LEVELS = { highres: 4320, hd2880: 2880, hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480, medium: 360, small: 240, tiny: 144 };
+  async function ytQuick(t) {
+    if (!YT || !t || t.tagName !== "VIDEO") return null;
+    const token = Math.random().toString(36).slice(2, 10);
+    const holder = (t.closest && t.closest(".html5-video-player")) || t;
+    let raw = "";
+    try {
+      holder.setAttribute("data-vortex-yt", token);
+      if (typeof vortexYtData === "function" && typeof window.wrappedJSObject !== "undefined") raw = vortexYtData(token, document.wrappedJSObject) || "";
+      else raw = (await Promise.race([send({ type: "yt-data", token }), sleep(2000).then(() => "")])) || "";
+    } catch { raw = ""; } finally { holder.removeAttribute("data-vortex-yt"); }
+    let d = null;
+    try { d = JSON.parse(raw); } catch { return null; }
+    const pr = (d && d.pr) || {}, vd = pr.videoDetails || {}, sd = pr.streamingData || {};
+    const want = ytIdOf(location.href);
+    if (!vd.videoId || (want ? vd.videoId !== want : !d.marked)) return null;   // dados de outro vídeo (anúncio, prévia…)
+    const status = pr.playabilityStatus && pr.playabilityStatus.status;
+    if (vd.isLive || vd.isUpcoming || (status && status !== "OK")) return null;
+    const all = [...(sd.formats || []).map((f) => [f, true]), ...(sd.adaptiveFormats || []).map((f) => [f, false])];
+    if (all.some(([f]) => f && f.drmFamilies)) return null;
+    let formats = all.filter(([f]) => f).map(([f, muxed]) => {
+      const mime = String(f.mimeType || "");
+      return { w: f.width || 0, h: f.height || 0, fps: f.fps || 0, size: Number(f.contentLength) || 0,
+        tbr: Math.round((f.averageBitrate || f.bitrate || 0) / 1000), video: /^video\//.test(mime), audio: muxed || /^audio\//.test(mime) };
+    });
+    if (!formats.some((f) => f.video && f.h)) {   // sem a lista de formatos: as qualidades que o próprio player oferece
+      const vw = t.videoWidth || 16, vh = t.videoHeight || 9;
+      formats = (d.levels || []).map((l) => YT_LEVELS[l]).filter(Boolean).map((r) => (vh > vw
+        ? { w: r, h: Math.ceil((r * vh) / vw) + 8, video: true } : { w: Math.ceil((r * vw) / vh) + 8, h: r, video: true }));
+      if (formats.length) formats.push({ audio: true });
+    }
+    if (!formats.some((f) => f.video && f.h)) return null;
+    const thumbs = (vd.thumbnail && vd.thumbnail.thumbnails) || [];
+    return { site: "YouTube", id: vd.videoId, title: vd.title || "", uploader: vd.author || "", duration: Number(vd.lengthSeconds) || 0,
+      thumbnail: (thumbs[thumbs.length - 1] || {}).url || "", formats };
   }
 
   /* --- X: fotos ("orig") e vídeos (yt-dlp: status/ID/video/N = mídia N do post) */
@@ -485,11 +586,12 @@
     const wake = (e) => {
       if (!videos.length && !(e && e.target instanceof HTMLVideoElement)) return;
       document.removeEventListener("play", wake, true); document.removeEventListener("loadedmetadata", wake, true);
-      clearInterval(poll); init();
+      clearInterval(poll); if (!life.signal.aborted) init();
     };
-    document.addEventListener("play", wake, true);
-    document.addEventListener("loadedmetadata", wake, true);
+    document.addEventListener("play", wake, LC);
+    document.addEventListener("loadedmetadata", wake, LC);
     let tries = 0; const poll = setInterval(() => { if (videos.length) wake(); else if (++tries > 20) clearInterval(poll); }, 1500);
+    life.signal.addEventListener("abort", () => clearInterval(poll));
   });
 
   /* ---------------------------------------------------------- Telegram Web (versões K e A)
@@ -513,6 +615,7 @@
         background: rgba(16,16,20,.94); border: 1px solid rgba(245,165,36,.35); color: #ffd28a; font: 600 12px/1.45 "Segoe UI", system-ui, sans-serif; box-shadow: 0 14px 34px rgba(0,0,0,.45); }
     </style><div class="pill"><button class="go" type="button" aria-label="Baixar esta mídia com o Vortex">${STAR}<span class="lbl">Baixar</span></button><button class="x" type="button" aria-label="Ocultar o botão nesta mensagem">${X}</button></div><div class="note" role="status"></div>`;
     document.documentElement.append(hostEl);
+    hostEls.push(hostEl);
     const pill = root.querySelector(".pill"), lbl = root.querySelector(".lbl"), note = root.querySelector(".note");
     let cur = null, overUi = false, hideT = 0, last = 0;
     const hidden = new Set();
@@ -566,9 +669,9 @@
       if (e.composedPath().includes(hostEl)) return;
       const m = messageAt(e.target);
       if (m && !hidden.has(m.key) && inZone(m, e.clientX, e.clientY)) show(m); else if (!overUi) hide();
-    }, true);
-    window.addEventListener("scroll", () => place(), true);
-    window.addEventListener("resize", () => place());
+    }, LC);
+    window.addEventListener("scroll", () => place(), LC);
+    window.addEventListener("resize", () => place(), L);
     for (const el of [pill, note]) { el.addEventListener("mouseenter", () => (overUi = true)); el.addEventListener("mouseleave", () => { overUi = false; hide(); }); }
     root.querySelector(".x").addEventListener("click", (e) => { e.stopPropagation(); if (cur) hidden.add(cur.key); hide(true); });
     function showNote(text) {
@@ -581,6 +684,7 @@
       e.stopPropagation();
       if (!cur) return;
       const mine = cur;
+      if (!alive()) { showNote(UPDATED_TEXT); return; }
       lbl.textContent = "Enviando…";
       const res = await send({ type: "add", payload: { mode: "telegram", url: location.href, page: location.href, tg: mine.ref, meta: { page_title: document.title } } });
       if (cur !== mine) return;
@@ -703,6 +807,7 @@
     <div class="panel" role="dialog" aria-label="Opções de download do Vortex"></div>
     <div class="lot" role="dialog" aria-label="Mídias do post"></div>`;
     (document.fullscreenElement || document.documentElement).append(hostEl);
+    hostEls.push(hostEl);
 
     const pill = root.querySelector(".pill"), go = root.querySelector(".go-b"), lbl = root.querySelector(".lbl");
     const menu = root.querySelector(".menu"), panel = root.querySelector(".panel");
@@ -835,7 +940,7 @@
       // no máximo a cada 60 ms, mas a posição final (onde o mouse parou) sempre é avaliada
       if (now - last < 60) { clearTimeout(trail); trail = setTimeout(() => { last = Date.now(); pick(px, py); }, 70); return; }
       last = now; clearTimeout(trail); pick(px, py);
-    }, true);
+    }, LC);
     function pick(x, y) {
       if ((!allVideos.length && !imagesOn()) || panelOpen || menuOpen) return;
       const hits = allVideos.length ? visibleVideos().filter((v) => zoneHit(v, x, y)) : [];
@@ -845,13 +950,17 @@
       else if (!overUi) hide();
     }
     const alwaysPick = () => { if (mode !== "always" || panelOpen || menuOpen) return; const cur = target && visibleVideos().includes(target) ? target : largest(); cur ? show(cur) : hide(true); };
-    document.addEventListener("play", (e) => { if (e.target instanceof HTMLVideoElement) setTimeout(alwaysPick, 50); }, true);
-    window.addEventListener("scroll", () => { place(); if (mode === "always" && kindOf(target) !== "image") alwaysPick(); else if (shown && !panelOpen && !menuOpen && target && !onScreen(target)) hide(true); }, true);
-    window.addEventListener("resize", place);
-    document.addEventListener("fullscreenchange", () => { (document.fullscreenElement || document.documentElement).append(hostEl); setTimeout(place, 50); });
+    document.addEventListener("play", (e) => { if (e.target instanceof HTMLVideoElement) setTimeout(alwaysPick, 50); }, LC);
+    window.addEventListener("scroll", () => { place(); if (mode === "always" && kindOf(target) !== "image") alwaysPick(); else if (shown && !panelOpen && !menuOpen && target && !onScreen(target)) hide(true); }, LC);
+    window.addEventListener("resize", place, L);
+    document.addEventListener("fullscreenchange", () => {
+      (document.fullscreenElement || document.documentElement).append(hostEl); setTimeout(place, 50);
+      // botão de uma cópia antiga do script (de antes da atualização) que tente voltar junto com a tela cheia
+      setTimeout(() => { for (const el of document.querySelectorAll("vortex-overlay")) if (!hostEls.includes(el)) el.remove(); }, 0);
+    }, L);
     for (const el of [pill, panel, menu, lotEl]) { el.addEventListener("mouseenter", () => (overUi = true)); el.addEventListener("mouseleave", () => { overUi = false; if (!panelOpen && !menuOpen && mode !== "always") hide(); }); }
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (panelOpen || menuOpen)) { closeAll(); hide(); } }, true);
-    document.addEventListener("mousedown", (e) => { if ((panelOpen || menuOpen) && !e.composedPath().includes(hostEl)) { closeAll(); hide(); } }, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (panelOpen || menuOpen)) { closeAll(); hide(); } }, LC);
+    document.addEventListener("mousedown", (e) => { if ((panelOpen || menuOpen) && !e.composedPath().includes(hostEl)) { closeAll(); hide(); } }, LC);
     setTimeout(alwaysPick, 400);
 
     /* ---------------------------------------------------- × e menu ⋮ */
@@ -892,9 +1001,9 @@
       const b = e.target.closest("[data-m]"); if (!b) return;
       const m = b.dataset.m;
       if (m === "opts") {
-        const ok = await Promise.race([send({ type: "open-options" }), new Promise((res) => setTimeout(() => res(null), 1500))]);
+        const ok = await Promise.race([send({ type: "open-options" }), sleep(1500).then(() => null)]);
         if (ok) { closeAll(); return; }
-        menu.innerHTML = `<div class="note">${esc(STALE_TEXT)}</div>`; place(); return;
+        menu.innerHTML = `<div class="note">${esc(alive() ? "A extensão não respondeu. Tente de novo em instantes." : UPDATED_TEXT)}</div>`; place(); return;
       }
       closeAll();
       if (m === "video") { if (target) hiddenVideos.add(target); hide(true); target = null; }
@@ -907,14 +1016,24 @@
       }
     });
 
-    /* ---------------------------------------------------- versão (depois de atualizar o Vortex) */
-    const MY_VERSION = chrome.runtime.getManifest().version;
-    const STALE_TEXT = "O navegador ainda está usando a parte antiga da extensão. Feche e abra o navegador de novo (ou recarregue a extensão do Vortex na página de extensões).";
-    let stale = null;
-    const isStale = async () => {
-      if (stale === null) { const v = await send({ type: "version", have: MY_VERSION }); stale = v !== MY_VERSION; if (!stale) return false; setTimeout(() => (stale = null), 4000); }
-      return stale;
+    /* ---------------------------------------------------- página aberta antes de atualizar o Vortex
+       Só acusa quando é verdade: esta cópia do script perdeu a ligação com a extensão (atualizada ou recarregada com a
+       página aberta) ou o fundo dela responde outra versão. Sem resposta (o fundo ainda acordando), pergunta de novo em
+       vez de acusar versão antiga — era isso que fazia o aviso aparecer à toa. */
+    let MY_VERSION = "";
+    try { MY_VERSION = chrome.runtime.getManifest().version; } catch { /* */ }
+    let versionOk = false;
+    const pageOld = async () => {
+      if (!alive()) return true;
+      if (versionOk) return false;
+      let v = await send({ type: "version", have: MY_VERSION });
+      if (v == null && alive()) { await sleep(400); v = await send({ type: "version", have: MY_VERSION }); }
+      if (!alive()) return true;
+      if (typeof v === "string" && v && v !== MY_VERSION) return true;
+      versionOk = typeof v === "string";
+      return false;
     };
+    function showUpdated() { closeAll(); panelOpen = true; panel.style.display = "flex"; renderError({ code: "stale", error: UPDATED_TEXT }); }
 
     /* ---------------------------------------------------- análise e envio */
     const genericTitle = (t) => !t || /^(page|index|video|watch|embed|player|videoplayback)(\s*\(\d+\))?$/i.test(t.trim());
@@ -936,6 +1055,11 @@
     async function analyze() {
       const msg = probeMsg();
       if (FEED && !msg.post) return NO_POST;     // num feed, nunca baixar "algum vídeo da aba"
+      const quick = await ytQuick(target).catch(() => null);
+      if (quick) {   // YouTube: painel na hora com os dados do player (sem esperar o yt-dlp)
+        const r = await send({ ...msg, quick });
+        if (r && (r.ok || ["offline", "unpaired"].includes(r.code))) return r;
+      }
       const t0 = Date.now();
       let res = await send(msg), lost = 0;
       while ((!res && lost++ < 2) || (res && res.code === "pending" && Date.now() - t0 < 4 * 60 * 1000)) {
@@ -952,7 +1076,7 @@
     let prefetchT = 0;
     function prefetchSoon(t) {
       clearTimeout(prefetchT);
-      if (!t || t.tagName !== "VIDEO" || FEED || NET) return;
+      if (!t || t.tagName !== "VIDEO" || FEED || NET || YT) return;   // YouTube: o painel já abre na hora
       prefetchT = setTimeout(() => {
         if (target !== t || panelOpen) return;
         const key = pageUrl() + "|" + location.href;
@@ -966,7 +1090,7 @@
       e.preventDefault(); e.stopPropagation();
       if (panelOpen) { closeAll(); return; }
       menuOpen = false; menu.style.display = "none";
-      if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
+      if (await pageOld()) return showUpdated();
       if (await useSocial(target) && (await socialSave(target)) !== false) return;
       const p = await send({ type: "prefs" });
       if (p && p.ok && p.social) social = { ...social, ...p.social };
@@ -996,10 +1120,11 @@
     const igProblem = (why) => `Não consegui ler as mídias ${igStoryRef() ? "deste story" : "deste post"}. `
       + (NET === "instagram" ? "Abra o post ou o story numa aba própria (clique na data dele) e tente de novo." : "Abra o post e tente de novo.")
       + (why ? `\nDiagnóstico: ${why}` : "");
-    function sendItems(r, items) {
-      const batch = items.map(({ key, type, via, url, thumb, ext, index, total, done }) => ({ key, type, via, url, thumb, ext, index, total, force: !!done }));
+    function sendItems(r, items, extra = {}) {
+      const batch = items.map(({ key, type, via, url, thumb, ext, index, total, done, force, quality, container, preinfo, duration }) =>
+        ({ key, type, via, url, thumb, ext, index, total, force: !!(force || done), quality, container, preinfo, duration }));
       return send({ type: "add", payload: { mode: "batch", url: r.post.url || location.href, page: location.href,
-        post: { ...r.post, pageTitle: document.title }, batch } });
+        post: { ...r.post, pageTitle: document.title }, batch, ...extra } });
     }
     function flashResult(res) {
       if (!res || res.ok === false || res.error) return flash(res && res.code === "offline" ? "Vortex fechado" : res && res.code === "unpaired" ? "Conecte o Vortex" : "Falhou");
@@ -1022,43 +1147,71 @@
       if (!r || !r.items.length) return openLot(null, igProblem(why));
       const it = r.current >= 0 ? r.items[r.current] : r.items.length === 1 ? r.items[0] : null;
       if (!it) return openLot(r);                    // não deu para saber qual delas: escolha na prévia
-      if (it.type === "video" && (it.versions || []).length) {   // vídeo do Instagram: escolher a qualidade (como no painel de sempre)
-        const p = await send({ type: "prefs" });
-        if (!p || !p.ok || (p.ask !== false && !p.alwaysBest)) return openIgQuality(r, it);
-      }
+      if (it.type === "video" && NET === "instagram") return igVideo(r, it, mine);
       const res = await sendItems(r, [it]);
       if (target === mine) flashResult(res);
     }
-    let igq = null;
-    function openIgQuality(r, it) {
-      closeAll(); panelOpen = true; panel.style.display = "flex";
-      igq = { r, it, pick: 0, vs: it.versions.length ? it.versions : [{ url: it.url, w: it.w, h: it.h }] };
-      drawIgQuality();
+    /* Vídeo do Instagram: o painel de sempre (qualidade, formato, pasta), montado na hora com as versões do vídeo e o
+       manifesto DASH lidos da página — inclusive a qualidade mais alta, que o Instagram entrega com vídeo e áudio
+       separados (o Vortex baixa os dois e junta). Se os links expirarem na fila, o Vortex lê de novo pelo link do post. */
+    function igPermalink(r, it) {
+      if (r.post.kind === "post" && /^https:\/\/www\.instagram\.com\/(p|reel|tv)\/[\w-]+\/$/.test(r.post.url || "")) return r.post.url;
+      return it.code ? `https://www.instagram.com/p/${it.code}/` : "";
     }
-    function drawIgQuality() {
-      const { r, it, vs, pick } = igq;
-      const res = (v) => Math.min(v.w || 0, v.h || 0);
-      panel.innerHTML = `<div class="head"><div class="t"><b>${esc(r.post.author ? `@${String(r.post.author).replace(/^@/, "")}` : "Vídeo do Instagram")}</b>
-          <span>${esc([{ story: "Story", highlight: "Destaque" }[r.post.kind] || "Vídeo", it.duration ? fmtDur(it.duration) : "", it.total > 1 ? `${it.index} de ${it.total}` : ""].filter(Boolean).join(" · "))}</span></div>
-          <button class="x" data-x aria-label="Fechar">×</button></div>
-        <div class="sec"><div class="label">QUALIDADE</div>${vs.map((v, i) => `<button class="opt ${i === pick ? "on" : ""}" data-igv="${i}"><i></i>${i === 0 ? "Melhor · " : ""}${res(v) ? `${res(v)}p` : "Original"}<small>${v.w && v.h ? `${v.w}×${v.h}` : ""}</small></button>`).join("")}</div>
-        ${r.post.kind === "post" ? `<button class="opt" data-igmore><i></i>Só áudio ou outros formatos…<small>motor de vídeo</small></button>` : ""}
-        <button class="go" data-iggo>Baixar · MP4</button>`;
-      place();
+    function igQuick(r, it) {
+      const f = [];
+      for (const v of (it.dash && it.dash.video) || []) f.push({ w: v.w, h: v.h, fps: v.fps, tbr: v.tbr, size: v.size, video: true });
+      for (const a of (it.dash && it.dash.audio) || []) f.push({ tbr: a.tbr, size: a.size, audio: true });
+      for (const v of it.versions || []) f.push({ w: v.w, h: v.h, video: true, audio: true });
+      if (!f.length && it.w && it.h) f.push({ w: it.w, h: it.h, video: true, audio: true });
+      const who = r.post.author ? `@${String(r.post.author).replace(/^@/, "")}` : "";
+      const text = r.post.kind === "post" ? String(r.post.text || "").split("\n")[0].trim().slice(0, 140) : "";
+      const kind = { story: "Story", highlight: "Destaque" }[r.post.kind] || "Vídeo";
+      return { site: "Instagram", id: it.key, url: igPermalink(r, it), title: text || `${kind}${who ? ` de ${who}` : ""}`,
+        uploader: who, thumbnail: it.thumb || "", duration: it.duration || 0, formats: f };
     }
-    panel.addEventListener("click", async (e) => {
-      const t = e.target.closest("button");
-      if (!t || !igq) return;
-      if (t.hasAttribute("data-x")) { igq = null; return; }
-      if (t.dataset.igv !== undefined) { igq.pick = Number(t.dataset.igv); return drawIgQuality(); }
-      if (t.hasAttribute("data-igmore")) { igq = null; return openPanel(await send({ type: "prefs" })); }
-      if (t.hasAttribute("data-iggo")) {
-        const { r, it, vs, pick } = igq; igq = null;
-        t.textContent = "Enviando…";
-        const res = await sendItems(r, [{ ...it, url: vs[pick].url }]);
-        closeAll(); flashResult(res);
+    function igPreinfo(r, it) {
+      const formats = [];
+      ((it.dash && it.dash.video) || []).forEach((v, i) => formats.push({ format_id: `dash-v${i}`, url: v.url, ext: "mp4", vcodec: v.codecs || "avc1",
+        acodec: "none", width: v.w, height: v.h, fps: v.fps || undefined, tbr: v.tbr || undefined }));
+      ((it.dash && it.dash.audio) || []).forEach((a, i) => formats.push({ format_id: `dash-a${i}`, url: a.url, ext: "m4a", vcodec: "none",
+        acodec: a.codecs || "mp4a.40.2", abr: a.tbr || undefined, tbr: a.tbr || undefined }));
+      ((it.versions || []).length ? it.versions : [{ url: it.url, w: it.w, h: it.h }]).forEach((v, i) => formats.push({ format_id: `prog-${i}`,
+        url: v.url, ext: "mp4", vcodec: "avc1", acodec: "mp4a.40.2", width: v.w || undefined, height: v.h || undefined }));
+      return { formats, site: "Instagram", index: r.post.kind === "post" && it.total > 1 ? it.index : 0 };
+    }
+    const igAsVideo = (r, it, quality, container) => ({ ...it, via: "video", url: igPermalink(r, it) || r.post.url, quality, container,
+      preinfo: igPreinfo(r, it) });
+    // A versão com áudio embutido vai direto (motor HTTP, várias conexões); qualidade maior que ela (manifesto DASH),
+    // só áudio ou outro formato vão pelo motor de vídeo, que baixa e junta vídeo e áudio.
+    function igItemFor(r, it, quality, container) {
+      const vs = it.versions || [], dash = (it.dash && it.dash.video) || [];
+      if (!vs.length && !dash.length) return it;   // mídia lida da tela (sem os dados do Instagram): como está
+      if (quality !== "audio" && (container || "mp4") === "mp4") {
+        const pick = quality === "best" ? vs[0] : vs.find((v) => String(v.h) === String(quality));
+        const better = pick && dash.some((d) => d.h > pick.h && (quality === "best" || d.h <= Number(quality)));
+        if (pick && !better) return { ...it, via: "http", url: pick.url };
       }
-    });
+      return igAsVideo(r, it, quality, container);
+    }
+    async function igVideo(r, it, mine) {
+      const quick = igQuick(r, it);
+      const res = quick.url ? await send({ ...probeMsg(), quick }) : null;
+      if (!res || !res.ok) {
+        if (res && ["offline", "unpaired"].includes(res.code)) { closeAll(); panelOpen = true; panel.style.display = "flex"; return renderError(res); }
+        const out = await sendItems(r, [it]);   // sem o painel: a melhor versão direta, como antes
+        if (target === mine) flashResult(out);
+        return;
+      }
+      res.ig = { r, it };
+      const c = res.choice || {};
+      if (c.ask === false || c.always_best) {   // sem perguntas: com as escolhas lembradas
+        const out = await sendItems(r, [igItemFor(r, it, c.always_best ? "best" : c.quality || "best", c.container || "mp4")]);
+        if (target === mine) flashResult(out);
+        return;
+      }
+      return openPanel({ ok: true }, res);
+    }
     allB.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (lotOpen) return closeAll(); openLot(); });
 
     function placeLot() {
@@ -1130,7 +1283,8 @@
         return renderLot();
       }
       if (b.hasAttribute("data-go")) {
-        const picked = lot.r.items.filter((i) => i.sel);
+        // vídeos do Instagram no lote: na qualidade mais alta (vídeo e áudio do manifesto, juntados pelo Vortex)
+        const picked = lot.r.items.filter((i) => i.sel).map((i) => (NET === "instagram" && i.type === "video" ? igItemFor(lot.r, i, "best", "mp4") : i));
         if (!picked.length) return;
         b.textContent = "Enviando…"; b.disabled = true;
         const res = await sendItems(lot.r, picked);
@@ -1152,10 +1306,10 @@
       if (!t) return;
       e.preventDefault(); e.stopPropagation();
       closeAll(); show(t);
-      if (await isStale()) { panelOpen = true; panel.style.display = "flex"; return renderError({ code: "stale", error: STALE_TEXT }); }
+      if (await pageOld()) return showUpdated();
       if (await useSocial(t) && (await socialSave(t)) !== false) return;
       quickVideo();
-    }, true);
+    }, LC);
 
     async function openPanel(p, known) {
       panelOpen = true; panel.style.display = "flex";
@@ -1178,11 +1332,12 @@
     function renderError(res) {
       const unpaired = res.code === "unpaired", offline = res.code === "offline", nopost = res.code === "nopost";
       const title = unpaired ? "Conecte a extensão ao Vortex" : offline ? "O Vortex está fechado" : nopost ? "Abra o post do vídeo"
-        : res.code === "stale" ? "Extensão atualizada" : res.code === "login" ? "Este post pede login"
+        : res.code === "stale" ? "Recarregue esta página" : res.code === "login" ? "Este post pede login"
         : res.code === "cookies" ? "Login do navegador indisponível" : res.code === "botcheck" ? "Verificação do YouTube" : "Vídeo não reconhecido";
       panel.innerHTML = `<div class="head"><div class="t"><b>${title}</b></div><button class="x" data-x aria-label="Fechar">×</button></div>
         <div class="err">${esc(unpaired ? "Clique em Conectar e aprove na janela do Vortex." : offline ? "Abra o Vortex e tente de novo." : res.error || "Não encontrei um vídeo nesta página.")}</div>
-        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : offline || nopost || ["stale", "login", "cookies", "botcheck"].includes(res.code) ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
+        ${unpaired ? `<button class="go" data-pair>Conectar</button>` : res.code === "stale" ? `<button class="go" data-reload>Recarregar página</button>`
+          : offline || nopost || ["login", "cookies", "botcheck"].includes(res.code) ? "" : `<div class="muted">Dica: clique no ícone do Vortex na barra do navegador para ver todas as mídias capturadas nesta página.</div>`}`;
       place();
     }
 
@@ -1202,7 +1357,8 @@
       const cats = res.categories || [];
       panel.innerHTML = `
         <div class="head"><div class="t"><b>${esc(genericTitle(res.title) ? res.pageTitle || res.title || "Vídeo" : res.title)}</b><span>${esc([res.uploader, res.site, res.kind === "playlist" ? `${res.count} vídeos` : ""].filter(Boolean).join(" · "))}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
-        <div class="sec"><div class="label">QUALIDADE</div>${qs.map((q) => `<button class="opt ${q.id === state.quality ? "on" : ""}" data-q="${esc(q.id)}"><i></i>${esc(q.id === "best" && q.height ? `Melhor · ${q.height}p` : q.label)}<small>${q.size ? "≈ " + fmtSize(q.size) : ""}</small></button>`).join("")}</div>
+        ${res.duplicate ? `<div class="muted">Você já baixou este vídeo: ${esc(res.duplicate.name || "")}</div>` : ""}
+        <div class="sec"><div class="label">QUALIDADE</div>${qs.map((q) => `<button class="opt ${q.id === state.quality ? "on" : ""}" data-q="${esc(q.id)}"><i></i>${esc(q.id === "best" && q.height ? `Melhor · ${q.res || q.height}p` : q.label)}<small>${q.size ? "≈ " + fmtSize(q.size) : ""}</small></button>`).join("")}</div>
         <div class="sec"><div class="label">FORMATO</div><div class="chips">${fmts.map((f) => `<button class="chip ${f === cur ? "on" : ""}" data-f="${f}">${f.toUpperCase()}</button>`).join("")}</div></div>
         <div class="sec"><div class="label">SALVAR EM</div><select data-cat><option value="">Automático</option>${cats.map((c) => `<option ${c === state.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
         <label class="ck"><input type="checkbox" data-remember ${state.remember ? "checked" : ""}>Lembrar estas escolhas</label>
@@ -1215,16 +1371,20 @@
       const t = e.target.closest("button"); if (!t) return;
       e.stopPropagation();
       if (t.hasAttribute("data-x")) { closeAll(); return; }
+      if (t.hasAttribute("data-reload")) { location.reload(); return; }
       if (t.hasAttribute("data-pair")) { panel.innerHTML = `<div class="muted">Aprove a conexão na janela do Vortex…</div>`; const r = await send({ type: "pair" }); return r && r.ok ? openPanel(await send({ type: "prefs" })) : renderError(r || {}); }
       if (t.dataset.q) { state.quality = t.dataset.q; if (state.quality !== "best") state.always = false; return render(); }
       if (t.dataset.f) { state.quality === "audio" ? (state.audio = t.dataset.f) : (state.container = t.dataset.f); return render(); }
       if (t.hasAttribute("data-go")) {
         const r = state.res;
-        const payload = payloadFrom(r, { quality: state.always ? "best" : state.quality,
-          container: state.quality === "audio" ? state.audio : state.container, category: state.category, remember: state.remember,
-          alwaysBest: state.always, ask: state.always ? false : undefined });
+        const opts = { quality: state.always ? "best" : state.quality, container: state.quality === "audio" ? state.audio : state.container,
+          category: state.category, remember: state.remember, alwaysBest: state.always, ask: state.always ? false : undefined };
         t.textContent = "Enviando…";
-        const res = await send({ type: "add", payload });
+        if (r.ig) {   // vídeo do Instagram: vai com a mídia do post (nome e pasta da rede social) e os formatos lidos
+          const out = await sendItems(r.ig.r, [{ ...igItemFor(r.ig.r, r.ig.it, opts.quality, opts.container), force: true }], opts);
+          closeAll(); return flashResult(out);
+        }
+        const res = await send({ type: "add", payload: payloadFrom(r, opts) });
         closeAll(); flash(res && res.ok ? "Enviado ✓" : "Falhou");
       }
     });

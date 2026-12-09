@@ -1,5 +1,5 @@
 // Chrome/Edge/Brave/Opera/Vivaldi carregam os scripts por aqui; Firefox e Tor pelo manifesto.
-if (typeof importScripts === "function") importScripts("build.js", "common.js");
+if (typeof importScripts === "function") importScripts("build.js", "common.js", "ytdata.js");
 
 const MY_ID = chrome.runtime.id;
 const tabs = new Map(); // tabId -> Map(key -> mídia)
@@ -176,6 +176,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "probe": {
         const req = await buildProbe(tabId, msg, sender);
         if (msg.prefetch) req.prefetch = true;   // pré-análise ao passar o mouse: o Vortex começa antes do clique
+        if (msg.quick && typeof msg.quick === "object") req.quick = msg.quick;   // dados lidos na página: painel na hora
         let res = await vortexCall("/probe", req);
         if (!res.ok && res.code === "unpaired") { const p = await pairWithVortex(); if (p.ok) res = await vortexCall("/probe", req); }
         if (res && res.ok && !res.pageTitle) res.pageTitle = req.title;
@@ -222,6 +223,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply(true);
       }
       case "open-options": chrome.runtime.openOptionsPage(); return reply(true);
+      case "yt-data": {   // dados do player do YouTube, lidos no "mundo" da página (o script de conteúdo não alcança)
+        if (!chrome.scripting || !chrome.scripting.executeScript || typeof vortexYtData !== "function" || !sender.tab) return reply("");
+        try {
+          const [r] = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN",
+            func: vortexYtData, args: [String(msg.token || "")] });
+          return reply(r && typeof r.result === "string" ? r.result : "");
+        } catch { return reply(""); }
+      }
       case "version": {
         const mine = chrome.runtime.getManifest().version;
         if (msg.have && msg.have !== mine) selfUpdate(true);   // a página já tem a versão nova: recarrega o fundo
@@ -242,11 +251,31 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     chrome.contextMenus.create({ id: "vortex-media", title: "Baixar este áudio com Vortex", contexts: ["audio"] });
     chrome.contextMenus.create({ id: "vortex-page", title: "Baixar vídeo desta página com Vortex", contexts: ["page", "frame"] });
   });
+  if (details.reason === "install" || details.reason === "update") injectOpenTabs();
   await pairingReady;   // pacotes do Firefox/Tor já chegam conectados: nada de pedir "Permitir?" de novo
   const cfg = await getConfig();
   if (!cfg.token) pairWithVortex();
   if (details.reason === "install") chrome.runtime.openOptionsPage();
 });
+
+/* Depois de instalar ou atualizar, as abas que já estavam abertas ficam com a cópia antiga do script (desligada da
+   extensão) — era o que fazia o botão acusar "versão antiga". A versão nova é colocada nelas na hora; a antiga sai. */
+async function injectOpenTabs() {
+  let list = [];
+  try { list = await chrome.tabs.query({}); } catch { return; }
+  const gecko = typeof VORTEX_BUILD !== "undefined" && VORTEX_BUILD.browser !== "chromium";
+  for (const t of list) {
+    if (t.id == null || t.id < 0 || t.discarded || !/^https?:/i.test(t.url || "")) continue;
+    try {
+      if (!gecko && chrome.scripting && chrome.scripting.executeScript) {
+        await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] });
+      } else if (chrome.tabs.executeScript) {
+        await chrome.tabs.executeScript(t.id, { file: "ytdata.js", allFrames: true });
+        await chrome.tabs.executeScript(t.id, { file: "content.js", allFrames: true });
+      }
+    } catch { /* página sem permissão (loja de extensões, página interna…) */ }
+  }
+}
 
 /* Página ou frame de player: analisa como o botão faz (post do feed, frames, arquivo de vídeo real encontrado). */
 async function smartAdd(tab, info, extra = {}) {

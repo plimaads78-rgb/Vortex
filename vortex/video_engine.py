@@ -1,4 +1,5 @@
 """Vídeos e áudios via yt-dlp: análise de qualidades e formatos, playlists e download."""
+import copy
 import os
 import shutil
 import sys
@@ -349,39 +350,73 @@ def probe(url: str, settings, use_cache: bool = True, proxy: str = "") -> dict:
         return result
 
     duration = info.get("duration") or 0
-    formats = info.get("formats") or [info]
-    videos = [f for f in formats if f.get("vcodec") not in (None, "none") and (f.get("height") or 0) > 0]
-    audios = [f for f in formats if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
-    best_audio = max(audios, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
-    audio_size = _size(best_audio, duration) if best_audio else 0
     has_ffmpeg = bool(find_ffmpeg(settings))
-
-    qualities = []
-    heights = sorted({f["height"] for f in videos if f["height"] >= 240}, reverse=True)[:7]
-    for h in heights:
-        candidates = [f for f in videos if f["height"] == h]
-        if not has_ffmpeg:
-            candidates = [f for f in candidates if f.get("acodec") not in (None, "none")] or candidates
-        top = max(candidates, key=lambda f: f.get("tbr") or 0)
-        size = _size(top, duration)
-        if top.get("acodec") in (None, "none"):
-            size += audio_size
-        qualities.append({"id": str(h), "label": f"{h}p", "height": h, "size": size,
-                          "fps": int(top.get("fps") or 0)})
-    if qualities:
-        qualities.insert(0, {**qualities[0], "id": "best", "label": QUALITY_LABELS["best"]})
-    elif not audios or [f for f in formats if f.get("vcodec") not in (None, "none")]:
-        qualities.append({"id": "best", "label": QUALITY_LABELS["best"], "height": 0,
-                          "size": _size(formats[-1], duration), "fps": 0})
-    if audios or qualities:
-        qualities.append({"id": "audio", "label": QUALITY_LABELS["audio"], "height": 0,
-                          "size": audio_size or (qualities[-1]["size"] if qualities else 0), "fps": 0})
-
+    qualities = build_qualities(info.get("formats") or [info], duration, has_ffmpeg)
     result = {**base, "kind": "video", "id": info.get("id") or "", "duration": duration,
               "qualities": qualities, "video_containers": VIDEO_CONTAINERS,
               "audio_containers": AUDIO_CONTAINERS, "ffmpeg": has_ffmpeg}
     _probe_cache[url] = (now, result)
     return result
+
+
+def build_qualities(formats: list, duration: float, has_ffmpeg: bool) -> list:
+    """Qualidades do painel a partir dos formatos (do yt-dlp ou lidos da própria página do site).
+
+    O id é a altura em pixels, que é o que o seletor de formatos usa; o rótulo é o lado menor, como os sites mostram
+    (vídeo em pé 1080×1920 = "1080p", não "1920p")."""
+    formats = [f for f in formats if isinstance(f, dict)]
+    videos = [f for f in formats if f.get("vcodec") not in (None, "none") and (f.get("height") or 0) > 0]
+    audios = [f for f in formats if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
+    best_audio = max(audios, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
+    audio_size = _size(best_audio, duration) if best_audio else 0
+
+    qualities, labels = [], set()
+    for h in sorted({int(f["height"]) for f in videos}, reverse=True):
+        candidates = [f for f in videos if int(f["height"]) == h]
+        if not has_ffmpeg:
+            candidates = [f for f in candidates if f.get("acodec") not in (None, "none")] or candidates
+        top = max(candidates, key=lambda f: f.get("tbr") or 0)
+        short = min(h, int(top.get("width") or h))
+        if short < 240 or f"{short}p" in labels:
+            continue
+        labels.add(f"{short}p")
+        size = _size(top, duration)
+        if top.get("acodec") in (None, "none"):
+            size += audio_size
+        qualities.append({"id": str(h), "label": f"{short}p", "height": h, "res": short, "size": size,
+                          "fps": int(top.get("fps") or 0)})
+        if len(qualities) >= 7:
+            break
+    if qualities:
+        qualities.insert(0, {**qualities[0], "id": "best", "label": QUALITY_LABELS["best"]})
+    elif formats and (not audios or [f for f in formats if f.get("vcodec") not in (None, "none")]):
+        qualities.append({"id": "best", "label": QUALITY_LABELS["best"], "height": 0,
+                          "size": _size(formats[-1], duration), "fps": 0})
+    if audios or qualities:
+        qualities.append({"id": "audio", "label": QUALITY_LABELS["audio"], "height": 0,
+                          "size": audio_size or (qualities[-1]["size"] if qualities else 0), "fps": 0})
+    return qualities
+
+
+def page_formats(items: list) -> list:
+    """Formatos lidos da própria página do site (YouTube: dados do player; Instagram: versões e manifesto DASH),
+    no mesmo formato do yt-dlp — só para montar o painel na hora, sem esperar a análise."""
+    out = []
+    for f in items[:120] if isinstance(items, list) else []:
+        if not isinstance(f, dict):
+            continue
+        try:
+            w, h = int(f.get("w") or 0), int(f.get("h") or 0)
+            size, tbr, fps = int(float(f.get("size") or 0)), float(f.get("tbr") or 0), float(f.get("fps") or 0)
+        except (TypeError, ValueError):
+            continue
+        video, audio = bool(f.get("video")), bool(f.get("audio"))
+        if not (video or audio) or (video and h <= 0):
+            continue
+        out.append({"width": w or None, "height": h or None, "vcodec": "page" if video else "none",
+                    "acodec": "page" if audio else "none", "tbr": tbr or None, "abr": tbr if audio and not video else None,
+                    "filesize": size or None, "fps": fps or None})
+    return out
 
 
 # ------------------------------------------------------------------ download
@@ -481,23 +516,83 @@ class VideoDownloader:
     def _post(self, filename: str):
         self.final = filename
 
-    def run(self) -> Path:
-        try:
-            import yt_dlp
-        except ImportError as e:
-            raise DownloadError("O componente yt-dlp não está instalado.") from e
+    _PRE_KEYS = ("format_id", "url", "ext", "vcodec", "acodec", "width", "height", "fps", "tbr", "abr", "filesize")
 
+    def _preinfo(self) -> dict | None:
+        """Formatos que a extensão já leu na página (Instagram: as versões do vídeo e o manifesto DASH, com os links da
+        CDN). O yt-dlp baixa e junta vídeo e áudio direto deles, sem consultar o site de novo — é o que permite a
+        qualidade mais alta (o vídeo em 1080p vem separado do áudio) sem depender da API do site."""
+        pre = getattr(self.item, "preinfo", None)
+        if not isinstance(pre, dict) or not isinstance(pre.get("formats"), list):
+            return None
+        headers = {"Referer": str(pre.get("referer") or self.item.page_url or "")[:2000]}
+        if self.item.user_agent:
+            headers["User-Agent"] = self.item.user_agent
+        formats = []
+        for i, f in enumerate(pre["formats"][:60]):
+            if not isinstance(f, dict) or not str(f.get("url") or "").startswith("https://") or len(str(f["url"])) > 8192:
+                continue
+            g = {k: f[k] for k in self._PRE_KEYS if f.get(k) not in (None, "")}
+            g["format_id"] = str(g.get("format_id") or f"f{i}")[:40]
+            g.setdefault("ext", "mp4")
+            g.setdefault("vcodec", "none")
+            g.setdefault("acodec", "none")
+            g["protocol"] = "https"
+            g["http_headers"] = dict(headers)
+            formats.append(g)
+        if not formats:
+            return None
+        title = self.item.title or self.item.page_title or self.item.video_id or "video"
+        return {"id": str(pre.get("id") or self.item.video_id or self.item.id)[:80].replace(":", "-"), "title": title,
+                "formats": formats, "duration": self.item.duration or None, "thumbnail": self.item.thumbnail or None,
+                "uploader": self.item.uploader or None, "description": self.item.caption or None,
+                "webpage_url": self.item.page_url or self.item.url, "original_url": self.item.url,
+                "extractor": str(pre.get("site") or "page").lower(), "extractor_key": str(pre.get("site") or "Page")}
+
+    def run(self) -> Path:
+        import importlib.util
+        if importlib.util.find_spec("yt_dlp") is None:
+            raise DownloadError("O componente yt-dlp não está instalado.")
         tmp = Path(self.item.temp_dir)
         tmp.mkdir(parents=True, exist_ok=True)
+        pre = self._preinfo()
+        if pre is not None:
+            try:
+                return self._run(tmp, pre)
+            except DownloadStopped:
+                raise
+            except DownloadError as e:
+                if self.stop.is_set():
+                    raise DownloadStopped() from e
+                # links da página expirados (ex.: ficou muito tempo na fila): lê de novo pelo link do post
+                log.warning("download pelos links lidos na página falhou (%s): tentando pelo link do post", e)
+                for p in tmp.iterdir():
+                    if p.is_file():
+                        try:
+                            p.unlink()
+                        except OSError:
+                            pass
+                self.final, self.completed_bytes, self.info = None, 0, {}
+        return self._run(tmp, None)
+
+    def _run(self, tmp: Path, pre: dict | None) -> Path:
+        import yt_dlp
         logger = _Logger()
-        self.item.detail = "Analisando link…"
+        self.item.detail = "Preparando…" if pre else "Analisando link…"
+        index = (getattr(self.item, "preinfo", None) or {}).get("index") if pre is None else None
+
         def fetch(o):
+            if index:
+                o = {**o, "playlist_items": str(int(index))}   # mídia N de um carrossel
             with _cookie_file(self.item.url) as cookie_path:
                 if cookie_path:
                     o = {**o, "cookiefile": cookie_path}
                     o.pop("cookiesfrombrowser", None)
                 with yt_dlp.YoutubeDL(o) as ydl:
-                    ydl.download([self.item.url])
+                    if pre is not None:
+                        ydl.process_ie_result(copy.deepcopy(pre), download=True)
+                    else:
+                        ydl.download([self.item.url])
         opts = None
         try:
             opts = self._options(tmp, logger)

@@ -1389,7 +1389,7 @@ function openAdd(prefill = "") {
       const qs = (r.qualities || []).filter((q) => !(best && best.height && q.id === String(best.height)));
       if (best && st.quality === String(best.height)) st.quality = "best";
       body += `<div class="field"><span class="label">Qualidade</span><div class="options" role="radiogroup">${qs.map((q) => `
-        <button class="opt" role="radio" aria-checked="${st.quality === q.id}" data-q="${esc(q.id)}"><span class="radio"></span>${esc(q.id === "best" && q.height ? `Melhor disponível · ${q.height}p` : q.label)}<span class="size">${q.size ? "≈ " + fmtSize(q.size) : ""}</span></button>`).join("")}</div></div>`;
+        <button class="opt" role="radio" aria-checked="${st.quality === q.id}" data-q="${esc(q.id)}"><span class="radio"></span>${esc(q.id === "best" && q.height ? `Melhor disponível · ${q.res || q.height}p` : q.label)}<span class="size">${q.size ? "≈ " + fmtSize(q.size) : ""}</span></button>`).join("")}</div></div>`;
       const audio = st.quality === "audio"; const list = audio ? ["mp3", "m4a", "opus"] : ["mp4", "mkv", "webm"]; const cur = audio ? st.audioContainer : st.container;
       body += `<div class="field"><span class="label">Formato</span><div class="chips">${list.map((c) => `<button class="chip" aria-pressed="${cur === c}" data-c="${c}">${c.toUpperCase()}</button>`).join("")}</div></div>`;
       if (r.kind === "playlist") body += `<div class="field"><span class="label">Vídeos (${st.picked.size} de ${r.entries.length})</span><div class="entries">${r.entries.map((e, i) => `

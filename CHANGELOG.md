@@ -1,5 +1,31 @@
 # Registro de mudanças
 
+## 1.5.2 — 09/12/2026
+
+**YouTube: opções de download na hora**
+- O painel de qualidades abre na hora: as qualidades, o título e a duração vêm do próprio player da página, sem
+  esperar a análise do motor de vídeo (que agora só entra no download). Vale para vídeos, Shorts e vídeos embutidos.
+  Se os dados do player não servirem (ao vivo, protegido, outro vídeo tocando), vale a análise completa de sempre.
+- A pré-análise ao passar o mouse saiu do YouTube (rolando os Shorts, ela disparava uma análise por vídeo e pesava no
+  computador) e, nos outros sites, não roda mais que duas ao mesmo tempo.
+- Vídeos em pé aparecem pelo lado menor, como nos sites: 1080×1920 é "1080p" (antes, "1920p").
+
+**Instagram: todas as qualidades, inclusive a mais alta**
+- Reels, vídeos de posts e stories voltam a mostrar todas as qualidades, como antes, no painel de sempre (qualidade,
+  formato, pasta, "lembrar escolhas"). A mais alta (ex.: 1080p) o Instagram entrega com vídeo e áudio separados: o
+  Vortex baixa os dois pelos links lidos na página e junta, sem consultar o Instagram de novo. Se os links expirarem
+  na fila, ele lê de novo pelo link do post.
+- Quando a qualidade escolhida já existe como arquivo único (com áudio), ela vai direto, com várias conexões.
+- No lote, os vídeos vão na qualidade mais alta.
+
+**Aviso falso de "extensão desatualizada"**
+- Depois de atualizar o Vortex, a extensão se reinicia sozinha, mas as abas que já estavam abertas ficavam com a parte
+  antiga do botão, desligada — e o botão acusava versão antiga mesmo com tudo certo. Agora a versão nova é colocada
+  nessas abas na hora e a antiga sai de cena. Se ainda assim uma página ficar para trás, o aviso diz o que é de
+  verdade ("Recarregue esta página") e traz o botão para recarregar.
+- O aviso não aparece mais quando a extensão só demora a responder (estava "acordando").
+- No ícone da extensão, as versões aparecem certas; o aviso só surge se a extensão for de outra cópia/pasta.
+
 ## 1.5.1 — 09/12/2026
 
 - Instagram: stories e destaques deixam de depender do endereço que o Instagram mais bloqueia ("web_profile_info",

@@ -27,12 +27,16 @@
     });
   }
 
-  // status
-  const st = await chrome.runtime.sendMessage({ type: "status" });
-  const page = chrome.runtime.getManifest().version;
-  // versões à vista: ajuda a perceber quando o navegador ainda roda a parte antiga da extensão
-  $("ver").textContent = `Extensão ${st && st.extVersion || "antiga"}${st && st.appVersion ? ` · Vortex ${st.appVersion}` : ""}`;
-  if (!st || st.extVersion !== page) $("ver").textContent += " · reinicie o navegador";
+  // status (o fundo da extensão pode estar acordando: pergunta de novo antes de concluir qualquer coisa)
+  const askStatus = () => Promise.resolve(chrome.runtime.sendMessage({ type: "status" })).catch(() => null);
+  let st = await askStatus();
+  if (!st) { await new Promise((r) => setTimeout(r, 500)); st = await askStatus(); }
+  st = st || { online: false, paired: false };
+  const mine = chrome.runtime.getManifest().version;
+  // versões à vista. Diferentes só quando o Vortex foi atualizado e esta extensão veio de outra pasta/cópia
+  // (a do Vortex se atualiza sozinha): aí ela precisa ser reinstalada pela janela do Vortex.
+  $("ver").textContent = `Extensão ${mine}${st.appVersion ? ` · Vortex ${st.appVersion}` : ""}`;
+  if (st.appVersion && st.appVersion !== mine) $("ver").textContent += " · reinstale a extensão em Vortex › Navegadores";
   const status = $("status"), text = $("status-text");
   if (!st.online) { status.className = "status off"; text.textContent = "Vortex fechado"; }
   else if (!st.paired) {

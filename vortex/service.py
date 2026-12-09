@@ -17,7 +17,8 @@ from .config import PRIVATE
 from .http_engine import DownloadError, name_from_url
 from .models import STATUS_LABELS
 from .utils import category_for, file_ext, sanitize_filename
-from .video_engine import find_deno, find_ffmpeg, host_of, is_supported, probe, remember_cookies, ytdlp_version
+from .video_engine import (AUDIO_CONTAINERS, VIDEO_CONTAINERS, build_qualities, find_deno, find_ffmpeg, host_of,
+                           is_supported, page_formats, probe, remember_cookies, ytdlp_version)
 
 MEDIA_EXT = {"m3u8", "mpd", "mp4", "webm", "mkv", "mov", "m4v", "mp3", "m4a", "ogg", "opus", "flac", "wav"}
 
@@ -283,6 +284,47 @@ class VortexService:
         return {"ok": False, "code": code, "error": str(last_error) if last_error else
                 "Nenhum vídeo foi encontrado nesta página."}
 
+    _YT_ID = re.compile(r"^[\w-]{11}$")
+    _IG_POST = re.compile(r"^https://www\.instagram\.com/(?:p|reel|tv)/[\w-]+/$")
+
+    def quick_probe(self, data: dict) -> dict | None:
+        """Painel na hora, com os dados que a extensão leu na própria página: YouTube (dados do player) e Instagram
+        (versões do vídeo e manifesto DASH). Não espera a análise do yt-dlp — o download continua pelo yt-dlp.
+        None quando os dados não servem (ao vivo, protegido, sem qualidades): aí vale a análise completa."""
+        q = data.get("quick")
+        if not isinstance(q, dict) or q.get("live") or q.get("drm"):
+            return None
+        site, vid = str(q.get("site") or ""), str(q.get("id") or "")[:120]
+        if site == "YouTube" and self._YT_ID.match(vid):
+            url = f"https://www.youtube.com/watch?v={vid}"
+        elif site == "Instagram" and self._IG_POST.match(str(q.get("url") or "")) and vid.startswith("ig:"):
+            url = str(q["url"])
+        else:
+            return None
+        try:
+            duration = max(0.0, float(q.get("duration") or 0))
+        except (TypeError, ValueError):
+            duration = 0.0
+        has_ffmpeg = bool(find_ffmpeg(self.settings))
+        qualities = build_qualities(page_formats(q.get("formats")), duration, has_ffmpeg)
+        if not [x for x in qualities if x["id"] not in ("best", "audio")]:
+            return None
+        page = str(data.get("page") or url)
+        thumb = str(q.get("thumbnail") or "")
+        res = {"ok": True, "kind": "video", "quick": True, "url": url, "source": url, "id": vid, "site": site,
+               "title": str(q.get("title") or "")[:300], "uploader": str(q.get("uploader") or "")[:200],
+               "thumbnail": thumb[:4096] if thumb.startswith("https://") else "", "duration": duration,
+               "qualities": qualities, "video_containers": VIDEO_CONTAINERS, "audio_containers": AUDIO_CONTAINERS,
+               "ffmpeg": has_ffmpeg, "page": page, "pageTitle": str(data.get("title") or "")[:300],
+               "choice": self.manager.video_choice(page)}
+        dup = self.manager.find_duplicate(url, vid)
+        if dup:
+            res["duplicate"] = {"id": dup.id, "name": dup.display_name, "when": dup.completed_at, "path": dup.save_path}
+        return res
+
+    def _categories(self) -> list:
+        return list(self.settings.get("categories").keys()) + [PRIVATE]
+
     def _file_result(self, url: str, size: int = 0, page_title: str = "", page: str = "") -> dict:
         name = sanitize_filename(naming.for_direct_file(name_from_url(url), page_title), fallback="download")
         dup = self.manager.find_duplicate(url)
@@ -371,12 +413,22 @@ class VortexService:
             meta = {"page_url": post_url, "thumbnail": str(e.get("thumb") or "")[:4096], "id": key,
                     "caption": post.get("text", ""), "uploader": post.get("author", ""),
                     "page_title": post.get("pageTitle", "")[:300]}
+            pre = self._post_preinfo(e, key, post_url) if is_video and via == "video" else None
             filename = ""
-            if via == "http":
-                ext = str(e.get("ext") or "") or file_ext(name_from_url(url)) or ("mp4" if is_video else "jpg")
+            if via == "http" or pre:
+                ext = "mp4" if pre else str(e.get("ext") or "") or file_ext(name_from_url(url)) or ("mp4" if is_video else "jpg")
                 filename = naming.post_media_name(post, index, total, ext)
                 meta["title"] = filename.rsplit(".", 1)[0]
-            item = self.manager.add(url, filename=filename, kind=via, meta=meta,
+            if pre:
+                meta["preinfo"] = pre
+                try:
+                    meta["duration"] = int(float(e.get("duration") or 0))
+                except (TypeError, ValueError):
+                    pass
+            quality = str(e.get("quality") or "")[:10] if via == "video" else ""
+            container = str(e.get("container") or "")[:10] if via == "video" else ""
+            item = self.manager.add(url, filename=filename, kind=via, meta=meta, quality=quality, container=container,
+                                    category=str(data.get("category") or "")[:100],
                                     referer=post_url if via == "http" else "", user_agent=str(data.get("userAgent") or ""),
                                     start_now=data.get("startNow", True) is not False,
                                     proxy=tor.proxy_for(data, url, self.settings))
@@ -385,6 +437,26 @@ class VortexService:
                 done.add(key)
         return {"ok": True, "ids": ids, "count": len(ids), "skipped": skipped,
                 "duplicate": not ids and skipped > 0}
+
+    @staticmethod
+    def _post_preinfo(e: dict, key: str, post_url: str) -> dict | None:
+        """Formatos do vídeo lidos pela extensão na página (só links https; o resto é descartado)."""
+        pre = e.get("preinfo")
+        if not isinstance(pre, dict) or not isinstance(pre.get("formats"), list):
+            return None
+        keep = ("format_id", "url", "ext", "vcodec", "acodec", "width", "height", "fps", "tbr", "abr", "filesize")
+        formats = []
+        for f in pre["formats"][:60]:
+            if isinstance(f, dict) and str(f.get("url") or "").startswith("https://") and len(str(f["url"])) <= 8192:
+                formats.append({k: f[k] for k in keep if isinstance(f.get(k), (str, int, float)) and f.get(k) != ""})
+        if not formats:
+            return None
+        try:
+            index = max(0, int(pre.get("index") or 0))
+        except (TypeError, ValueError):
+            index = 0
+        return {"formats": formats, "site": str(pre.get("site") or "")[:40], "id": key, "referer": post_url,
+                "index": index or None}
 
     def bridge_check(self, data: dict) -> dict:
         """Quais mídias (pela chave) já foram baixadas: o painel de lote marca e desmarca essas."""
@@ -443,6 +515,13 @@ class VortexService:
         extensão pergunta de novo (a mesma tarefa continua; nada é analisado duas vezes). Também serve para a
         pré-análise ao passar o mouse sobre o vídeo (prefetch)."""
         remember_cookies(data.get("cookieJar"))
+        if data.get("quick") and not data.get("prefetch"):
+            res = self.quick_probe(data)
+            if res:
+                if data.get("network") == "tor":
+                    res["network"] = "tor"
+                res["categories"] = self._categories()
+                return res
         url = str(data.get("url") or "")
         # chave estável: página + post + frames (as mídias capturadas mudam a cada segundo e não entram)
         key = json.dumps([url, sorted(str(c.get("url")) for c in data.get("candidates") or []
@@ -452,6 +531,9 @@ class VortexService:
             for k in [k for k, j in self._probe_jobs.items() if now - j["t"] > 600]:
                 self._probe_jobs.pop(k, None)
             job = self._probe_jobs.get(key)
+            busy = sum(1 for j in self._probe_jobs.values() if not j["done"].is_set())
+            if job is None and data.get("prefetch") and busy >= 2:
+                return {"ok": True, "code": "busy"}     # pré-análise não disputa o computador com análises em curso
             if job is None or (job["done"].is_set() and not (job["result"] or {}).get("ok") and now - job["t"] > 15):
                 job = {"t": now, "done": threading.Event(), "result": None}
                 self._probe_jobs[key] = job
@@ -474,7 +556,7 @@ class VortexService:
         res = dict(job["result"] or {"ok": False, "error": "A análise falhou."})
         if data.get("network") == "tor":
             res["network"] = "tor"
-        res["categories"] = self.info()["categories"]
+        res["categories"] = self._categories()
         return res
 
     def bridge_prefs(self, data: dict | None = None) -> dict:

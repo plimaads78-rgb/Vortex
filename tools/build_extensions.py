@@ -20,13 +20,18 @@ def gecko_manifest(kind: str) -> dict:
     Tor Browser precisa para deixar só a conversa com o Vortex sair direto para 127.0.0.1."""
     m = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))
     m["manifest_version"] = 2
-    m["background"] = {"scripts": ["build.js", "common.js", "background.js"], "persistent": True}
+    m["background"] = {"scripts": ["build.js", "common.js", "ytdata.js", "background.js"], "persistent": True}
+    # Firefox: os dados do player do YouTube são lidos pelo próprio script de conteúdo (wrappedJSObject)
+    for cs in m.get("content_scripts", []):
+        if "content.js" in cs.get("js", []) and "ytdata.js" not in cs["js"]:
+            cs["js"] = ["ytdata.js"] + cs["js"]
     m["browser_specific_settings"] = {"gecko": {"id": IDS[kind], "strict_min_version": "115.0"}}
     if "options_page" in m:
         m["options_ui"] = {"page": m.pop("options_page"), "open_in_tab": True}
     if "action" in m:
         m["browser_action"] = m.pop("action")
-    perms = [p for p in m.get("permissions", []) if p not in ("webNavigation",)] + ["webNavigation"]
+    # "scripting" é do Manifest V3: no V2 o Firefox usa tabs.executeScript (e o YouTube é lido pelo script de conteúdo)
+    perms = [p for p in m.get("permissions", []) if p not in ("webNavigation", "scripting")] + ["webNavigation"]
     perms += [h for h in m.pop("host_permissions", []) if h not in perms]
     if kind == "tor" and "proxy" not in perms:
         perms.append("proxy")    # só para falar com o Vortex em 127.0.0.1 sem passar pela rede Tor

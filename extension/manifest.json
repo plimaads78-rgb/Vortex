@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vortex Downloader",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Botão de download sobre os vídeos, captura das mídias da página e envio de downloads para o Vortex.",
   "permissions": [
     "contextMenus",
@@ -11,7 +11,8 @@
     "notifications",
     "webRequest",
     "tabs",
-    "webNavigation"
+    "webNavigation",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>"

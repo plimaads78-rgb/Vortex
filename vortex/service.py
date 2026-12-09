@@ -461,9 +461,10 @@ class VortexService:
                 if v > 0:
                     g[k] = int(v) if k in ("width", "height", "filesize") else v
             formats.append(g)
-        if not formats:
-            return None
         index = int(_num(pre.get("index"), 0, 1000))
+        if not formats:   # qualidade achada só pela análise completa: o motor lê o post de novo (fica a posição no carrossel)
+            return {"formats": [], "site": str(pre.get("site") or "")[:40], "id": key, "referer": post_url,
+                    "index": index or None}
         return {"formats": formats, "site": str(pre.get("site") or "")[:40], "id": key, "referer": post_url,
                 "index": index or None}
 

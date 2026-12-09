@@ -342,17 +342,25 @@
     if (ref.pk) { try { current = (await igJson(`/api/v1/media/${ref.pk}/info/`)).items?.[0] || null; } catch (e) { diag.push(e.message); } }
     let reelId = ref.highlight ? `highlight:${ref.highlight}` : current?.user?.pk ? String(current.user.pk) : "";
     if (!reelId && ref.user) reelId = await igUserId(ref.user, diag);
+    // anúncios patrocinados vêm misturados aos stories na página: nunca entram (nem stories de outro perfil)
+    const isAd = (i) => !!(i && (i.ad_id || i.ad_metadata || i.injected || i.is_ad || i.is_sponsored || i.ad_action || i.ad_header_style));
+    const owner = (o, i) => String((i && i.user && i.user.username) || (o && o.user && o.user.username) || "");
+    const mine = (o, i) => !ref.user || !owner(o, i) || owner(o, i) === ref.user;
+    const clean = (o) => (o ? { ...o, items: (o.items || []).filter((i) => !isAd(i) && mine(o, i)) } : null);
     if (reelId) {
       try {
         const j = await igJson(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(reelId)}`);
-        reel = (j.reels && j.reels[reelId]) || (j.reels_media || [])[0] || null;
-        if (!reel || !reel.items?.length) { diag.push("story sem itens na API"); reel = null; }
+        reel = clean((j.reels && j.reels[reelId]) || (j.reels_media || [])[0] || null);
+        if (!reel || !reel.items.length) { diag.push("story sem itens na API"); reel = null; }
       } catch (e) { diag.push(e.message); }
     }
     if (!reel) {
-      const has = (i) => i && (i.image_versions2 || i.video_versions);
-      reel = igPageObjects((o) => Array.isArray(o.items) && o.items.some(has) && (!ref.pk || o.items.some((i) => String(i.pk || "").split("_")[0] === ref.pk)))[0] || null;
-      if (!reel) diag.push("página sem os dados do story");
+      const has = (i) => i && (i.image_versions2 || i.video_versions) && !isAd(i);
+      const found = igPageObjects((o) => Array.isArray(o.items) && !isAd(o) && o.items.some(has)
+        && (ref.highlight || (ref.user && owner(o, o.items.find(has)) === ref.user))
+        && (!ref.pk || o.items.some((i) => String(i.pk || "").split("_")[0] === ref.pk)))[0] || null;
+      reel = found && clean(found).items.length ? clean(found) : null;
+      if (!reel) diag.push("página sem os dados do story deste perfil");
     }
     let partial = "";
     if (!reel && current) { reel = { items: [current], user: current.user }; partial = diag.join(" · "); }   // pelo menos a aberta
@@ -363,7 +371,28 @@
     const text = ref.highlight ? `Destaque ${reel.title || ""}`.trim() : `Story ${day(last && last.taken)}`;
     return { post: { url: location.origin + location.pathname, author: reel.user?.username || ref.user || "", authorName: reel.user?.full_name || "",
       text, id: ref.highlight || ref.pk || ref.user || "", kind: ref.highlight ? "highlight" : "story" },
-    items, current: ref.pk ? items.findIndex((x) => x.key === `ig:${ref.pk}`) : -1, partial };
+    items, current: ref.pk ? items.findIndex((x) => x.key === `ig:${ref.pk}`) : -1, barIndex: ref.pk ? -1 : igStoryIndex(items.length), partial };
+  }
+  /* Story aberto pela barra do feed (endereço sem o número da mídia): qual deles está na tela, pela barra de progresso
+     do topo (um traço por story; os já vistos cheios, o atual pela metade). -1 quando não dá para ter certeza. */
+  function igStoryIndex(total) {
+    if (total < 1) return -1;
+    if (total === 1) return 0;
+    const bars = [...document.querySelectorAll("div")].filter((d) => {
+      const r = d.getBoundingClientRect();
+      return r.height >= 1 && r.height <= 4 && r.width >= 4 && r.top >= 0 && r.top < 160 && d.children.length <= 1;
+    });
+    const rows = new Map();   // agrupa os traços da mesma linha (mesmo pai)
+    for (const b of bars) { const k = b.parentElement; if (!k) continue; if (!rows.has(k)) rows.set(k, []); rows.get(k).push(b); }
+    for (const segs of rows.values()) {
+      if (segs.length !== total) continue;
+      const fill = segs.map((sg) => { const c = sg.firstElementChild; if (!c) return 0; const w = sg.getBoundingClientRect().width || 1;
+        const cw = c.getBoundingClientRect().width; const tr = /translateX\((-?[\d.]+)%\)/.exec(c.style.transform || "");
+        return tr ? 1 + Number(tr[1]) / 100 : cw / w; });
+      const i = fill.findIndex((f) => f < 0.99);
+      return i < 0 ? total - 1 : i;
+    }
+    return -1;
   }
   // número do perfil: dados da página → busca do site → web_profile_info (o mais sujeito a bloqueio); fica guardado
   const igUserIds = new Map();
@@ -530,6 +559,8 @@
       return items.findIndex((it) => it.base && (it.base === b1 || it.base === b2));
     }
     if (t.tagName === "VIDEO") {
+      const sb = /^https?:/.test(t.currentSrc || t.src || "") ? baseOf(t.currentSrc || t.src) : "";
+      if (sb) { i = items.findIndex((it) => baseOf(it.url) === sb || (it.versions || []).some((v) => baseOf(v.url) === sb)); if (i >= 0) return i; }
       const vids = items.map((it, k) => [it, k]).filter(([it]) => it.type === "video");
       if (vids.length === 1) return vids[0][1];
       const d = t.duration;
@@ -546,6 +577,7 @@
       try {
         const r = await igStory();
         if (r.current < 0) r.current = matchTarget(r.items, target);
+        if (r.current < 0 && r.barIndex >= 0) r.current = r.barIndex;
         return r;
       } catch (e) {
         const own = target ? mediaItem(target, location.href) : null;   // reserva: a mídia que está na tela
@@ -833,7 +865,13 @@
       const ok = (img) => {
         if (!(img instanceof HTMLImageElement) || hiddenVideos.has(img)) return false;
         const r = img.getBoundingClientRect();
-        return r.width >= MIN_IMG && r.height >= MIN_IMG && inside(r, x, y) && !/emoji|rsrc\.php/i.test(img.currentSrc || img.src || "");
+        if (!(r.width >= MIN_IMG && r.height >= MIN_IMG && inside(r, x, y)) || /emoji|rsrc\.php/i.test(img.currentSrc || img.src || "")) return false;
+        if (!img.complete || !img.naturalWidth) return false;                       // ainda carregando (tela entre stories)
+        // stories: só o story aberto (as prévias dos perfis ao lado são miniaturas de outros stories)
+        if (!igStoryRef()) return true;
+        if (r.height < innerHeight * 0.45) return false;
+        const cs = getComputedStyle(img);
+        return cs.visibility !== "hidden" && Number(cs.opacity || 1) > 0.05;
       };
       let img = els.find(ok);
       if (!img) {
@@ -1217,7 +1255,38 @@
         if (target === mine) flashResult(out);
         return;
       }
-      return openPanel({ ok: true }, res);
+      res.diag = igDiagText(it);
+      openPanel({ ok: true }, res);
+      igMore(r, it, res);
+    }
+    // o que a página do Instagram entregou (aparece no painel: mostra se existe algo acima do que foi listado)
+    function igDiagText(it) {
+      const d = (it.dash && it.dash.video) || [], vs = it.versions || [];
+      const all = [...d, ...vs].map(shortSide).filter(Boolean);
+      return `Página: ${vs.length} arquivo${vs.length === 1 ? "" : "s"} + ${d.length} trilha${d.length === 1 ? "" : "s"} DASH${all.length ? `, até ${Math.max(...all)}p` : ""}`;
+    }
+    /* Com o painel já aberto, a análise completa do post (a das versões antigas, pelo motor de vídeo) roda por trás;
+       o que ela achar a mais entra na lista. Essas qualidades são baixadas pelo motor de vídeo, pelo link do post. */
+    async function igMore(r, it, res) {
+      const url = igPermalink(r, it);
+      if (!url) return;
+      const live = () => state && state.res === res && panelOpen;
+      res.more = "Buscando mais qualidades…";
+      if (live()) render();
+      const msg = { ...probeMsg(), post: url, feed: true };
+      const t0 = Date.now();
+      let a = await send(msg);
+      while (a && a.code === "pending" && Date.now() - t0 < 120000 && live()) a = await send(msg);
+      if (!live()) return;
+      const num = (qs) => (qs || []).filter((q) => q.id !== "best" && q.id !== "audio");
+      if (!a || !a.ok || a.kind !== "video") { res.more = `Análise completa: ${a && a.error ? String(a.error).slice(0, 90) : "sem resposta"}`; return render(); }
+      const have = new Set(res.qualities.map((q) => q.id));
+      const extra = num(a.qualities).filter((q) => !have.has(q.id)).map((q) => ({ ...q, engine: true }));
+      if (!extra.length) { res.more = `Análise completa: nada além disso (até ${Math.max(0, ...num(a.qualities).map((q) => Number(q.id) || 0))}p)`; return render(); }
+      const nums = [...num(res.qualities), ...extra].sort((x, y) => Number(y.id) - Number(x.id));
+      res.qualities = [{ ...nums[0], id: "best", label: "Melhor disponível" }, ...nums, ...res.qualities.filter((q) => q.id === "audio")];
+      res.more = `Análise completa achou mais: ${extra.map((q) => q.label).join(", ")}`;
+      render();
     }
     allB.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (lotOpen) return closeAll(); openLot(); });
 
@@ -1332,7 +1401,7 @@
       const ids = (res.qualities || []).map((q) => q.id);
       state = { res, quality: c.always_best ? "best" : ids.includes(c.quality) ? c.quality : (ids[0] || "best"),
         container: c.container && !["mp3", "m4a", "opus"].includes(c.container) ? c.container : "mp4",
-        audio: ["mp3", "m4a", "opus"].includes(c.container) ? c.container : "mp3", category: c.category || "", remember: true, always: !!c.always_best };
+        audio: ["mp3", "m4a", "opus"].includes(c.container) ? c.container : "mp3", category: res.ig ? "" : c.category || "", remember: c.remember !== false, always: !!c.always_best };   // Instagram: Automático = pasta da rede
       render();
     }
 
@@ -1366,8 +1435,9 @@
         <div class="head"><div class="t"><b>${esc(genericTitle(res.title) ? res.pageTitle || res.title || "Vídeo" : res.title)}</b><span>${esc([res.uploader, res.site, res.kind === "playlist" ? `${res.count} vídeos` : ""].filter(Boolean).join(" · "))}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
         ${res.duplicate ? `<div class="muted">Você já baixou este vídeo: ${esc(res.duplicate.name || "")}</div>` : ""}
         <div class="sec"><div class="label">QUALIDADE</div>${qs.map((q) => `<button class="opt ${q.id === state.quality ? "on" : ""}" data-q="${esc(q.id)}"><i></i>${esc(q.id === "best" && q.height ? `Melhor · ${q.res || q.height}p` : q.label)}<small>${q.size ? "≈ " + fmtSize(q.size) : ""}</small></button>`).join("")}</div>
+        ${res.diag || res.more ? `<div class="diag">${esc([res.diag, res.more].filter(Boolean).join(" · "))}</div>` : ""}
         <div class="sec"><div class="label">FORMATO</div><div class="chips">${fmts.map((f) => `<button class="chip ${f === cur ? "on" : ""}" data-f="${f}">${f.toUpperCase()}</button>`).join("")}</div></div>
-        <div class="sec"><div class="label">SALVAR EM</div><select data-cat><option value="">Automático</option>${cats.map((c) => `<option ${c === state.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+        <div class="sec"><div class="label">SALVAR EM</div><select data-cat><option value="">${res.ig ? "Automático (Instagram › Vídeos)" : "Automático"}</option>${cats.map((c) => `<option ${c === state.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
         <label class="ck"><input type="checkbox" data-remember ${state.remember ? "checked" : ""}>Lembrar estas escolhas</label>
         <label class="ck"><input type="checkbox" data-always ${state.always ? "checked" : ""}>Sempre a melhor qualidade, sem perguntar</label>
         <button class="go" data-go>${res.kind === "playlist" ? `Baixar ${res.count} vídeos` : `Baixar${sel && sel.size ? " · " + fmtSize(sel.size) : ""}`}</button>`;
@@ -1388,7 +1458,13 @@
           category: state.category, remember: state.remember, alwaysBest: state.always, ask: state.always ? false : undefined };
         t.textContent = "Enviando…";
         if (r.ig) {   // vídeo do Instagram: vai com a mídia do post (nome e pasta da rede social) e os formatos lidos
-          const out = await sendItems(r.ig.r, [{ ...igItemFor(r.ig.r, r.ig.it, opts.quality, opts.container), force: true }], opts);
+          const q = (r.qualities || []).find((x) => x.id === opts.quality);
+          const { r: post, it } = r.ig;
+          const item = q && q.engine   // só a análise completa tem essa qualidade: o motor de vídeo lê o post de novo
+            ? { ...it, via: "video", url: igPermalink(post, it) || post.post.url, quality: opts.quality, container: opts.container,
+              preinfo: { formats: [], site: "Instagram", index: post.post.kind === "post" && it.total > 1 ? it.index : 0 } }
+            : igItemFor(post, it, opts.quality, opts.container);
+          const out = await sendItems(post, [{ ...item, force: true }], opts);
           closeAll(); return flashResult(out);
         }
         const res = await send({ type: "add", payload: payloadFrom(r, opts) });

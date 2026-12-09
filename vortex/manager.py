@@ -138,7 +138,7 @@ class DownloadManager:
                 category = prof["category"]
         return {"quality": quality, "container": container, "category": category,
                 "profile": prof.get("label") if prof else "", "ask": bool(s.get("ask_video_options")),
-                "always_best": bool(s.get("always_best"))}
+                "always_best": bool(s.get("always_best")), "remember": bool(s.get("remember_choices"))}
 
     def remember(self, quality: str = "", container: str = "", folder: str | None = None):
         if not self.settings.get("remember_choices"):

@@ -1,5 +1,25 @@
 # Registro de mudanças
 
+## 1.5.3 — 09/12/2026
+
+**Instagram: mais qualidades**
+- O painel abre na hora com o que a página do Instagram entrega e, por trás, roda a análise completa do post (a das
+  versões antigas). O que ela achar a mais (ex.: 1080p) entra na lista sozinho, com o aviso "Análise completa achou
+  mais"; essas qualidades são baixadas pelo motor de vídeo, pelo link do post.
+- Uma linha discreta no painel mostra o que a página trouxe ("Página: 2 arquivos + 5 trilhas DASH, até 720p") e o
+  resultado da análise completa.
+
+**Stories abertos pela barra do feed**
+- Stories abertos pela barra do topo do feed (endereço sem o número da mídia) baixavam um anúncio patrocinado no lugar
+  do story. Anúncios e stories de outros perfis nunca entram mais; o story aberto é achado pela imagem ou vídeo na
+  tela e pela barra de progresso do topo. Sem certeza, abre o lote do perfil certo.
+- O botão "Salvar imagem" não aparece mais sobre as prévias dos stories vizinhos nem na tela de carregamento.
+
+**Pasta e escolhas**
+- Vídeos do Instagram voltam para a pasta Instagram › Vídeos: no painel, "Salvar em" começa em "Automático
+  (Instagram › Vídeos)"; outra pasta só vale se você escolher.
+- "Lembrar estas escolhas" segue a configuração "Lembrar minhas escolhas".
+
 ## 1.5.2 — 09/12/2026
 
 **YouTube: opções de download na hora**

@@ -175,6 +175,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "prefs": return reply(await prefs());
       case "probe": {
         const req = await buildProbe(tabId, msg, sender);
+        if (msg.prefetch) req.prefetch = true;   // pré-análise ao passar o mouse: o Vortex começa antes do clique
         let res = await vortexCall("/probe", req);
         if (!res.ok && res.code === "unpaired") { const p = await pairWithVortex(); if (p.ok) res = await vortexCall("/probe", req); }
         if (res && res.ok && !res.pageTitle) res.pageTitle = req.title;

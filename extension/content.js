@@ -195,11 +195,11 @@
     return j;
   }
   // dados que o Instagram embute na página (vale ao abrir um post/story diretamente, inclusive com a API recusando)
-  function igPageObjects(test) {
+  function igPageObjects(test, needle = /image_versions2|video_versions/) {
     const out = [];
     for (const s of document.querySelectorAll('script[type="application/json"]')) {
       const t = s.textContent || "";
-      if (t.length > 8e6 || !/image_versions2|video_versions/.test(t)) continue;
+      if (t.length > 8e6 || !needle.test(t)) continue;
       let root;
       try { root = JSON.parse(t); } catch { continue; }
       const stack = [root];
@@ -227,7 +227,11 @@
       const best = imgs[0] || {};
       const small = [...imgs].reverse().find((c) => c.width >= 300) || best;
       const isVid = !!vid;
-      return { key: `ig:${String(m.pk || m.id || "").split("_")[0]}`, type: isVid ? "video" : "image", via: "http",
+      const seenH = new Set();
+      const versions = isVid ? [...(m.video_versions || [])].filter((c) => c && c.url).sort((a, b) => (b.width * b.height) - (a.width * a.height))
+        .filter((c) => { const k = Math.min(c.width || 0, c.height || 0); if (seenH.has(k)) return false; seenH.add(k); return true; })
+        .map((c) => ({ url: c.url, w: c.width || 0, h: c.height || 0 })) : [];
+      return { key: `ig:${String(m.pk || m.id || "").split("_")[0]}`, type: isVid ? "video" : "image", via: "http", versions,
         url: isVid ? vid.url : best.url, thumb: small.url || best.url || "", ext: isVid ? "mp4" : extOf(best.url || "", "jpg"),
         w: (isVid ? vid.width : best.width) || 0, h: (isVid ? vid.height : best.height) || 0,
         duration: Number(m.video_duration) || 0, base: baseOf(best.url || ""), taken: m.taken_at || 0 };
@@ -280,22 +284,25 @@
     const ref = igStoryRef();
     if (!ref) throw new Error("story");
     const diag = [];
-    let reel = null;
-    try {
-      let reelId = ref.highlight ? `highlight:${ref.highlight}` : "";
-      if (!reelId) reelId = String((await igJson(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(ref.user)}`)).data?.user?.id || "");
-      if (!reelId) diag.push("perfil sem id");
-      else {
+    let reel = null, current = null;
+    // a mídia aberta: o número dela está no endereço (/stories/perfil/NÚMERO/)
+    if (ref.pk) { try { current = (await igJson(`/api/v1/media/${ref.pk}/info/`)).items?.[0] || null; } catch (e) { diag.push(e.message); } }
+    let reelId = ref.highlight ? `highlight:${ref.highlight}` : current?.user?.pk ? String(current.user.pk) : "";
+    if (!reelId && ref.user) reelId = await igUserId(ref.user, diag);
+    if (reelId) {
+      try {
         const j = await igJson(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(reelId)}`);
         reel = (j.reels && j.reels[reelId]) || (j.reels_media || [])[0] || null;
         if (!reel || !reel.items?.length) { diag.push("story sem itens na API"); reel = null; }
-      }
-    } catch (e) { diag.push(e.message); }
+      } catch (e) { diag.push(e.message); }
+    }
     if (!reel) {
       const has = (i) => i && (i.image_versions2 || i.video_versions);
       reel = igPageObjects((o) => Array.isArray(o.items) && o.items.some(has) && (!ref.pk || o.items.some((i) => String(i.pk || "").split("_")[0] === ref.pk)))[0] || null;
       if (!reel) diag.push("página sem os dados do story");
     }
+    let partial = "";
+    if (!reel && current) { reel = { items: [current], user: current.user }; partial = diag.join(" · "); }   // pelo menos a aberta
     if (!reel) throw igFail("story", diag);
     const items = numbered(reel.items.flatMap((it) => igParse(it)));
     const day = (ts) => { const d = ts ? new Date(ts * 1000) : new Date(); return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`; };
@@ -303,7 +310,27 @@
     const text = ref.highlight ? `Destaque ${reel.title || ""}`.trim() : `Story ${day(last && last.taken)}`;
     return { post: { url: location.origin + location.pathname, author: reel.user?.username || ref.user || "", authorName: reel.user?.full_name || "",
       text, id: ref.highlight || ref.pk || ref.user || "", kind: ref.highlight ? "highlight" : "story" },
-    items, current: ref.pk ? items.findIndex((x) => x.key === `ig:${ref.pk}`) : -1 };
+    items, current: ref.pk ? items.findIndex((x) => x.key === `ig:${ref.pk}`) : -1, partial };
+  }
+  // número do perfil: dados da página → busca do site → web_profile_info (o mais sujeito a bloqueio); fica guardado
+  const igUserIds = new Map();
+  async function igUserId(user, diag) {
+    if (igUserIds.has(user)) return igUserIds.get(user);
+    let id = "";
+    const o = igPageObjects((x) => x.username === user && (x.pk || x.id || x.pk_id) && !x.image_versions2, new RegExp(`"${user.replace(/[.]/g, "\\.")}"`))[0];
+    if (o) id = String(o.pk || o.pk_id || o.id);
+    if (!id) {
+      try {
+        const j = await igJson(`/web/search/topsearch/?context=blended&query=${encodeURIComponent(user)}`);
+        const u = (j.users || []).map((x) => x.user).find((x) => x && x.username === user);
+        id = u ? String(u.pk || u.pk_id || u.id || "") : "";
+      } catch (e) { diag.push(e.message); }
+    }
+    if (!id) {
+      try { id = String((await igJson(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(user)}`)).data?.user?.id || ""); } catch (e) { diag.push(e.message); }
+    }
+    if (id) igUserIds.set(user, id);
+    return id;
   }
 
   /* --- X: fotos ("orig") e vídeos (yt-dlp: status/ID/video/N = mídia N do post) */
@@ -788,7 +815,7 @@
     }
     function show(video) {
       clearTimeout(hideTimer);
-      if (target !== video) { target = video; if (panelOpen || menuOpen) closeAll(); refreshPill(); }
+      if (target !== video) { target = video; if (panelOpen || menuOpen) closeAll(); refreshPill(); prefetchSoon(video); }
       if (!shown) { pill.style.display = "flex"; shown = true; requestAnimationFrame(() => pill.classList.add("on")); }
       place();
     }
@@ -904,10 +931,35 @@
     }
     function flash(text) { lbl.textContent = text; pill.classList.add("ok"); setTimeout(() => { lbl.textContent = labelFor(target); pill.classList.remove("ok"); if (!overUi && mode !== "always") hide(); }, 2600); }
     const NO_POST = { code: "nopost", error: "Não identifiquei de qual post é este vídeo. Abra o post (clique na data ou no horário dele) e tente de novo." };
+    // A análise responde em partes ("pending") para a conexão com a extensão não cair em vídeos lentos (ex.: o 1º
+    // acesso a um vídeo do YouTube); aqui ela é perguntada de novo até chegar.
     async function analyze() {
       const msg = probeMsg();
       if (FEED && !msg.post) return NO_POST;     // num feed, nunca baixar "algum vídeo da aba"
-      return (await send(msg)) || { error: "O Vortex não respondeu." };
+      const t0 = Date.now();
+      let res = await send(msg), lost = 0;
+      while ((!res && lost++ < 2) || (res && res.code === "pending" && Date.now() - t0 < 4 * 60 * 1000)) {
+        const sub = panel.querySelector(".head .t span");
+        if (sub) sub.textContent = "O primeiro acesso a este vídeo demora um pouco mais…";
+        if (!res) await new Promise((r) => setTimeout(r, 600));
+        res = await send(msg);
+      }
+      if (res && res.code === "pending") return { ok: false, error: "A análise está demorando demais. Tente de novo em instantes." };
+      return res || { error: "O Vortex não respondeu." };
+    }
+    // pré-análise: com o mouse parado sobre um vídeo (fora dos feeds), o Vortex já começa a analisar
+    const prefetched = new Set();
+    let prefetchT = 0;
+    function prefetchSoon(t) {
+      clearTimeout(prefetchT);
+      if (!t || t.tagName !== "VIDEO" || FEED || NET) return;
+      prefetchT = setTimeout(() => {
+        if (target !== t || panelOpen) return;
+        const key = pageUrl() + "|" + location.href;
+        if (prefetched.has(key)) return;
+        prefetched.add(key);
+        send({ ...probeMsg(), prefetch: true });
+      }, 700);
     }
 
     go.addEventListener("click", async (e) => {
@@ -970,9 +1022,43 @@
       if (!r || !r.items.length) return openLot(null, igProblem(why));
       const it = r.current >= 0 ? r.items[r.current] : r.items.length === 1 ? r.items[0] : null;
       if (!it) return openLot(r);                    // não deu para saber qual delas: escolha na prévia
+      if (it.type === "video" && (it.versions || []).length) {   // vídeo do Instagram: escolher a qualidade (como no painel de sempre)
+        const p = await send({ type: "prefs" });
+        if (!p || !p.ok || (p.ask !== false && !p.alwaysBest)) return openIgQuality(r, it);
+      }
       const res = await sendItems(r, [it]);
       if (target === mine) flashResult(res);
     }
+    let igq = null;
+    function openIgQuality(r, it) {
+      closeAll(); panelOpen = true; panel.style.display = "flex";
+      igq = { r, it, pick: 0, vs: it.versions.length ? it.versions : [{ url: it.url, w: it.w, h: it.h }] };
+      drawIgQuality();
+    }
+    function drawIgQuality() {
+      const { r, it, vs, pick } = igq;
+      const res = (v) => Math.min(v.w || 0, v.h || 0);
+      panel.innerHTML = `<div class="head"><div class="t"><b>${esc(r.post.author ? `@${String(r.post.author).replace(/^@/, "")}` : "Vídeo do Instagram")}</b>
+          <span>${esc([{ story: "Story", highlight: "Destaque" }[r.post.kind] || "Vídeo", it.duration ? fmtDur(it.duration) : "", it.total > 1 ? `${it.index} de ${it.total}` : ""].filter(Boolean).join(" · "))}</span></div>
+          <button class="x" data-x aria-label="Fechar">×</button></div>
+        <div class="sec"><div class="label">QUALIDADE</div>${vs.map((v, i) => `<button class="opt ${i === pick ? "on" : ""}" data-igv="${i}"><i></i>${i === 0 ? "Melhor · " : ""}${res(v) ? `${res(v)}p` : "Original"}<small>${v.w && v.h ? `${v.w}×${v.h}` : ""}</small></button>`).join("")}</div>
+        ${r.post.kind === "post" ? `<button class="opt" data-igmore><i></i>Só áudio ou outros formatos…<small>motor de vídeo</small></button>` : ""}
+        <button class="go" data-iggo>Baixar · MP4</button>`;
+      place();
+    }
+    panel.addEventListener("click", async (e) => {
+      const t = e.target.closest("button");
+      if (!t || !igq) return;
+      if (t.hasAttribute("data-x")) { igq = null; return; }
+      if (t.dataset.igv !== undefined) { igq.pick = Number(t.dataset.igv); return drawIgQuality(); }
+      if (t.hasAttribute("data-igmore")) { igq = null; return openPanel(await send({ type: "prefs" })); }
+      if (t.hasAttribute("data-iggo")) {
+        const { r, it, vs, pick } = igq; igq = null;
+        t.textContent = "Enviando…";
+        const res = await sendItems(r, [{ ...it, url: vs[pick].url }]);
+        closeAll(); flashResult(res);
+      }
+    });
     allB.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (lotOpen) return closeAll(); openLot(); });
 
     function placeLot() {

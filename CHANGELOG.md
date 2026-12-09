@@ -1,5 +1,17 @@
 # Registro de mudanças
 
+## 1.5.1 — 09/12/2026
+
+- Instagram: stories e destaques deixam de depender do endereço que o Instagram mais bloqueia ("web_profile_info",
+  que respondia 404). A mídia aberta é lida pelo número dela (que está no endereço do story) e a lista completa vem
+  pelo perfil dela; o número de cada perfil fica guardado, sem repetir a pergunta a cada story. Isso resolve o lote
+  que funcionava na primeira vez e depois parava.
+- Instagram: vídeos (reels, posts e stories) voltam a mostrar a escolha de qualidade, com as resoluções que o
+  Instagram oferece. "Só áudio ou outros formatos" leva ao painel completo. "Sempre a melhor, sem perguntar" vale aqui.
+- YouTube e outros sites: o painel "Analisando o vídeo…" não fica mais parado. A análise responde em partes (o
+  navegador derrubava a conexão da extensão quando ela passava de uns 30 s) e a extensão pergunta de novo sozinha.
+  Com o mouse parado sobre o vídeo, o Vortex já começa a analisar antes do clique.
+
 ## 1.5.0 — 09/12/2026
 
 **Instagram**

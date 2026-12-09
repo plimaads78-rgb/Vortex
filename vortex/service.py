@@ -68,6 +68,8 @@ class VortexService:
     def __init__(self, settings, manager):
         self.settings = settings
         self.manager = manager
+        self._probe_jobs: dict = {}            # análises pedidas pela extensão (pré-análise e respostas em partes)
+        self._probe_lock = threading.Lock()
         self.events = deque(maxlen=300)
         self._event_ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -434,11 +436,42 @@ class VortexService:
                 self._call(self.on_show_mini)
         return res
 
+    PROBE_WAIT = 18      # s: o navegador derruba a extensão se uma resposta demorar mais de ~30 s
+
     def bridge_probe(self, data: dict) -> dict:
+        """Análise pedida pela extensão. Roda numa tarefa própria: se passar de PROBE_WAIT, responde "pending" e a
+        extensão pergunta de novo (a mesma tarefa continua; nada é analisado duas vezes). Também serve para a
+        pré-análise ao passar o mouse sobre o vídeo (prefetch)."""
         remember_cookies(data.get("cookieJar"))
-        res = self.probe(str(data.get("url") or ""), data.get("candidates") or [], str(data.get("page") or ""),
-                         str(data.get("title") or "")[:300],
-                         proxy=tor.proxy_for(data, str(data.get("url") or ""), self.settings))
+        url = str(data.get("url") or "")
+        # chave estável: página + post + frames (as mídias capturadas mudam a cada segundo e não entram)
+        key = json.dumps([url, sorted(str(c.get("url")) for c in data.get("candidates") or []
+                                      if isinstance(c, dict) and c.get("type") in ("post", "frame")), data.get("network") or ""])
+        with self._probe_lock:
+            now = time.time()
+            for k in [k for k, j in self._probe_jobs.items() if now - j["t"] > 600]:
+                self._probe_jobs.pop(k, None)
+            job = self._probe_jobs.get(key)
+            if job is None or (job["done"].is_set() and not (job["result"] or {}).get("ok") and now - job["t"] > 15):
+                job = {"t": now, "done": threading.Event(), "result": None}
+                self._probe_jobs[key] = job
+
+                def run(job=job):
+                    try:
+                        res = self.probe(url, data.get("candidates") or [], str(data.get("page") or ""),
+                                         str(data.get("title") or "")[:300],
+                                         proxy=tor.proxy_for(data, url, self.settings))
+                    except Exception as e:  # noqa: BLE001
+                        log.exception("análise")
+                        res = {"ok": False, "error": str(e)}
+                    job["result"] = res
+                    job["done"].set()
+                threading.Thread(target=run, daemon=True, name="analise").start()
+        if data.get("prefetch"):
+            return {"ok": True, "code": "started"}
+        if not job["done"].wait(self.PROBE_WAIT):
+            return {"ok": False, "code": "pending", "error": "Ainda analisando o vídeo…"}
+        res = dict(job["result"] or {"ok": False, "error": "A análise falhou."})
         if data.get("network") == "tor":
             res["network"] = "tor"
         res["categories"] = self.info()["categories"]

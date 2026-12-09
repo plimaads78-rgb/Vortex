@@ -11,7 +11,8 @@
   const life = new AbortController();
   const LC = { capture: true, signal: life.signal }, L = { signal: life.signal };
   const hostEls = [];
-  document.addEventListener("vortex-takeover", () => { life.abort(); for (const el of hostEls) el.remove(); }, { once: true });
+  // só a cópia desligada sai: uma página não consegue derrubar o botão de quem ainda está ligado à extensão
+  document.addEventListener("vortex-takeover", () => { if (alive()) return; life.abort(); for (const el of hostEls) el.remove(); });
 
   const MIN_W = 240, MIN_H = 135;
   const IS_TOP = window === window.top;
@@ -22,6 +23,7 @@
     try { chrome.runtime.sendMessage(msg, (r) => { try { void chrome.runtime.lastError; } catch { /* */ } res(r); }); } catch { res(null); }
   });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let hasFfmpeg = true;   // o Vortex informa (prefs): sem FFmpeg não dá para juntar vídeo e áudio separados
   const UPDATED_TEXT = "O Vortex foi atualizado depois que esta página abriu. Recarregue a página (F5) para usar a versão nova do botão.";
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = (n) => { if (!n) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return i ? `${n.toFixed(n < 10 ? 2 : 1).replace(".", ",")} ${u[i]}` : `${n} B`; };
@@ -399,7 +401,7 @@
   }
   const YT_LEVELS = { highres: 4320, hd2880: 2880, hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480, medium: 360, small: 240, tiny: 144 };
   async function ytQuick(t) {
-    if (!YT || !t || t.tagName !== "VIDEO") return null;
+    if (!YT || !t || t.tagName !== "VIDEO" || /^\/clip\//.test(location.pathname)) return null;   // clipe: só o trecho (yt-dlp)
     const token = Math.random().toString(36).slice(2, 10);
     const holder = (t.closest && t.closest(".html5-video-player")) || t;
     let raw = "";
@@ -414,7 +416,8 @@
     const want = ytIdOf(location.href);
     if (!vd.videoId || (want ? vd.videoId !== want : !d.marked)) return null;   // dados de outro vídeo (anúncio, prévia…)
     const status = pr.playabilityStatus && pr.playabilityStatus.status;
-    if (vd.isLive || vd.isUpcoming || (status && status !== "OK")) return null;
+    // ao vivo, privado, com restrição de idade ou clipe: a análise completa avisa na hora se precisar de login
+    if (vd.isLive || vd.isUpcoming || vd.isPrivate || d.fs === false || d.clip || (status && status !== "OK")) return null;
     const all = [...(sd.formats || []).map((f) => [f, true]), ...(sd.adaptiveFormats || []).map((f) => [f, false])];
     if (all.some(([f]) => f && f.drmFamilies)) return null;
     let formats = all.filter(([f]) => f).map(([f, muxed]) => {
@@ -425,7 +428,7 @@
     if (!formats.some((f) => f.video && f.h)) {   // sem a lista de formatos: as qualidades que o próprio player oferece
       const vw = t.videoWidth || 16, vh = t.videoHeight || 9;
       formats = (d.levels || []).map((l) => YT_LEVELS[l]).filter(Boolean).map((r) => (vh > vw
-        ? { w: r, h: Math.ceil((r * vh) / vw) + 8, video: true } : { w: Math.ceil((r * vw) / vh) + 8, h: r, video: true }));
+        ? { w: r, h: Math.round((r * vh) / vw), video: true } : { w: Math.round((r * vw) / vh), h: r, video: true }));
       if (formats.length) formats.push({ audio: true });
     }
     if (!formats.some((f) => f.video && f.h)) return null;
@@ -817,7 +820,7 @@
     const hiddenVideos = new WeakSet();
     // Configurações › Redes sociais (no Vortex): botão sobre imagens e atalho Alt+S
     let social = { imageButton: true, shortcut: true };
-    send({ type: "prefs" }).then((p) => { if (p && p.ok && p.social) social = { ...social, ...p.social }; });
+    send({ type: "prefs" }).then((p) => { if (p && p.ok && p.social) social = { ...social, ...p.social }; if (p && p.ok && p.ffmpeg === false) hasFfmpeg = false; });
     const imagesOn = () => !!NET && social.imageButton !== false;
     const kindOf = (t) => (t && t.tagName === "IMG" ? "image" : "video");
     const labelFor = (t) => (kindOf(t) === "image" ? "Salvar imagem" : "Baixar");
@@ -1094,6 +1097,7 @@
       if (await useSocial(target) && (await socialSave(target)) !== false) return;
       const p = await send({ type: "prefs" });
       if (p && p.ok && p.social) social = { ...social, ...p.social };
+      if (p && p.ok) hasFfmpeg = p.ffmpeg !== false;
       if (p && p.ok && p.ask === false) return quickVideo(p);   // sem perguntas: com as escolhas lembradas
       openPanel(p);
     });
@@ -1184,19 +1188,21 @@
       preinfo: igPreinfo(r, it) });
     // A versão com áudio embutido vai direto (motor HTTP, várias conexões); qualidade maior que ela (manifesto DASH),
     // só áudio ou outro formato vão pelo motor de vídeo, que baixa e junta vídeo e áudio.
+    const shortSide = (v) => Math.min(v.w || v.h || 0, v.h || v.w || 0);
     function igItemFor(r, it, quality, container) {
-      const vs = it.versions || [], dash = (it.dash && it.dash.video) || [];
+      const vs = it.versions || [], dash = hasFfmpeg ? (it.dash && it.dash.video) || [] : [];
       if (!vs.length && !dash.length) return it;   // mídia lida da tela (sem os dados do Instagram): como está
       if (quality !== "audio" && (container || "mp4") === "mp4") {
-        const pick = quality === "best" ? vs[0] : vs.find((v) => String(v.h) === String(quality));
-        const better = pick && dash.some((d) => d.h > pick.h && (quality === "best" || d.h <= Number(quality)));
+        const pick = quality === "best" ? vs[0] : vs.find((v) => String(shortSide(v)) === String(quality));
+        const better = pick && dash.some((d) => shortSide(d) > shortSide(pick) && (quality === "best" || shortSide(d) <= Number(quality)));
         if (pick && !better) return { ...it, via: "http", url: pick.url };
       }
       return igAsVideo(r, it, quality, container);
     }
     async function igVideo(r, it, mine) {
       const quick = igQuick(r, it);
-      const res = quick.url ? await send({ ...probeMsg(), quick }) : null;
+      const usable = quick.url && quick.formats.some((f) => f.video && f.h);   // mídia lida só da tela: direto, como antes
+      const res = usable ? await send({ ...probeMsg(), quick }) : null;
       if (!res || !res.ok) {
         if (res && ["offline", "unpaired"].includes(res.code)) { closeAll(); panelOpen = true; panel.style.display = "flex"; return renderError(res); }
         const out = await sendItems(r, [it]);   // sem o painel: a melhor versão direta, como antes
@@ -1205,8 +1211,9 @@
       }
       res.ig = { r, it };
       const c = res.choice || {};
-      if (c.ask === false || c.always_best) {   // sem perguntas: com as escolhas lembradas
-        const out = await sendItems(r, [igItemFor(r, it, c.always_best ? "best" : c.quality || "best", c.container || "mp4")]);
+      if (c.ask === false || c.always_best) {   // sem perguntas: a melhor (ou o que o perfil do Instagram em Configurações pedir)
+        const viaProfile = !!c.profile && !c.always_best;
+        const out = await sendItems(r, [igItemFor(r, it, viaProfile ? c.quality || "best" : "best", viaProfile ? c.container || "mp4" : "mp4")]);
         if (target === mine) flashResult(out);
         return;
       }

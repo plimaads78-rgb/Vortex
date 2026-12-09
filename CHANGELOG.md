@@ -8,7 +8,13 @@
   Se os dados do player não servirem (ao vivo, protegido, outro vídeo tocando), vale a análise completa de sempre.
 - A pré-análise ao passar o mouse saiu do YouTube (rolando os Shorts, ela disparava uma análise por vídeo e pesava no
   computador) e, nos outros sites, não roda mais que duas ao mesmo tempo.
-- Vídeos em pé aparecem pelo lado menor, como nos sites: 1080×1920 é "1080p" (antes, "1920p").
+- Clipes (só o trecho) e vídeos com restrição de idade continuam pela análise completa, que avisa na hora se o
+  YouTube pedir login.
+
+**Qualidade igual para vídeo deitado e em pé**
+- A qualidade agora vale pelo lado menor, como nos sites: num vídeo em pé, 1080×1920 é "1080p" (antes aparecia
+  "1920p"). A escolha lembrada também: "1080p" baixa 1080×1920 num Short ou reel e 1920×1080 num vídeo deitado
+  (antes, num vídeo em pé, podia vir 540×960).
 
 **Instagram: todas as qualidades, inclusive a mais alta**
 - Reels, vídeos de posts e stories voltam a mostrar todas as qualidades, como antes, no painel de sempre (qualidade,
@@ -16,14 +22,16 @@
   Vortex baixa os dois pelos links lidos na página e junta, sem consultar o Instagram de novo. Se os links expirarem
   na fila, ele lê de novo pelo link do post.
 - Quando a qualidade escolhida já existe como arquivo único (com áudio), ela vai direto, com várias conexões.
-- No lote, os vídeos vão na qualidade mais alta.
+- No lote, os vídeos vão na qualidade mais alta. "Baixar de novo" num vídeo de carrossel baixa a mídia certa.
+- Vídeos de um mesmo carrossel não aparecem mais como "já baixado" uns pelos outros.
 
 **Aviso falso de "extensão desatualizada"**
 - Depois de atualizar o Vortex, a extensão se reinicia sozinha, mas as abas que já estavam abertas ficavam com a parte
   antiga do botão, desligada — e o botão acusava versão antiga mesmo com tudo certo. Agora a versão nova é colocada
   nessas abas na hora e a antiga sai de cena. Se ainda assim uma página ficar para trás, o aviso diz o que é de
   verdade ("Recarregue esta página") e traz o botão para recarregar.
-- O aviso não aparece mais quando a extensão só demora a responder (estava "acordando").
+- O aviso não aparece mais quando a extensão só demora a responder (estava "acordando"). Uma página também não
+  consegue mais desligar o botão imitando esse aviso.
 - No ícone da extensão, as versões aparecem certas; o aviso só surge se a extensão for de outra cópia/pasta.
 
 ## 1.5.1 — 09/12/2026

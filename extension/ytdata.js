@@ -18,10 +18,21 @@ function vortexYtData(token, pageDoc) {
       if (!r || !r.videoDetails) continue;
       let levels = [];
       try { if (typeof p.getAvailableQualityLevels === "function") levels = Array.from(p.getAvailableQualityLevels() || []).map(String); } catch (e) { levels = []; }
-      const head = JSON.stringify({ marked: !!own && p === own, levels: levels });
-      // Firefox: o JSON da própria página serializa os objetos dela (o do script não consegue ler)
-      const pr = pageDoc ? doc.defaultView.JSON.stringify(r)
-        : JSON.stringify({ videoDetails: r.videoDetails, streamingData: r.streamingData, playabilityStatus: r.playabilityStatus });
+      let fs = null;
+      try { fs = r.microformat.playerMicroformatRenderer.isFamilySafe; } catch (e) { fs = null; }   // false: restrição de idade
+      const head = JSON.stringify({ marked: !!own && p === own, levels: levels, fs: fs === false ? false : null, clip: !!r.clipConfig });
+      let pr;
+      if (pageDoc) {
+        // Firefox: o objeto é montado e serializado pela própria página (o script não lê os objetos dela por dentro)
+        const W = doc.defaultView;
+        try {
+          const o = new W.Object();
+          o.videoDetails = r.videoDetails; o.streamingData = r.streamingData; o.playabilityStatus = r.playabilityStatus;
+          pr = W.JSON.stringify(o);
+        } catch (e) { pr = W.JSON.stringify(r); }
+      } else {
+        pr = JSON.stringify({ videoDetails: r.videoDetails, streamingData: r.streamingData, playabilityStatus: r.playabilityStatus });
+      }
       return head.slice(0, -1) + ',"pr":' + pr + "}";
     }
   } catch (e) { return ""; }

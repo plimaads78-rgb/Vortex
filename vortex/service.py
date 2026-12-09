@@ -26,6 +26,17 @@ MEDIA_EXT = {"m3u8", "mpd", "mp4", "webm", "mkv", "mov", "m4v", "mp3", "m4a", "o
 log = get_logger("servico")
 
 
+def _num(v, lo: float, hi: float) -> float:
+    """Número vindo da extensão/página, limitado (texto, NaN, infinito e absurdos viram o mínimo)."""
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError, OverflowError):
+        return lo
+    if f != f or f in (float("inf"), float("-inf")):
+        return lo
+    return max(lo, min(hi, f))
+
+
 def changelog_all() -> list[dict]:
     """Todas as versões do CHANGELOG.md (a mais nova primeiro): versão, data e o que mudou."""
     from .utils import resource_path
@@ -284,8 +295,8 @@ class VortexService:
         return {"ok": False, "code": code, "error": str(last_error) if last_error else
                 "Nenhum vídeo foi encontrado nesta página."}
 
-    _YT_ID = re.compile(r"^[\w-]{11}$")
-    _IG_POST = re.compile(r"^https://www\.instagram\.com/(?:p|reel|tv)/[\w-]+/$")
+    _YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+    _IG_POST = re.compile(r"https://www\.instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]{1,64}/")
 
     def quick_probe(self, data: dict) -> dict | None:
         """Painel na hora, com os dados que a extensão leu na própria página: YouTube (dados do player) e Instagram
@@ -295,16 +306,13 @@ class VortexService:
         if not isinstance(q, dict) or q.get("live") or q.get("drm"):
             return None
         site, vid = str(q.get("site") or ""), str(q.get("id") or "")[:120]
-        if site == "YouTube" and self._YT_ID.match(vid):
+        if site == "YouTube" and self._YT_ID.fullmatch(vid):
             url = f"https://www.youtube.com/watch?v={vid}"
-        elif site == "Instagram" and self._IG_POST.match(str(q.get("url") or "")) and vid.startswith("ig:"):
+        elif site == "Instagram" and self._IG_POST.fullmatch(str(q.get("url") or "")) and re.fullmatch(r"ig:\d{1,30}", vid):
             url = str(q["url"])
         else:
             return None
-        try:
-            duration = max(0.0, float(q.get("duration") or 0))
-        except (TypeError, ValueError):
-            duration = 0.0
+        duration = _num(q.get("duration"), 0, 30 * 86400)
         has_ffmpeg = bool(find_ffmpeg(self.settings))
         qualities = build_qualities(page_formats(q.get("formats")), duration, has_ffmpeg)
         if not [x for x in qualities if x["id"] not in ("best", "audio")]:
@@ -317,7 +325,8 @@ class VortexService:
                "qualities": qualities, "video_containers": VIDEO_CONTAINERS, "audio_containers": AUDIO_CONTAINERS,
                "ffmpeg": has_ffmpeg, "page": page, "pageTitle": str(data.get("title") or "")[:300],
                "choice": self.manager.video_choice(page)}
-        dup = self.manager.find_duplicate(url, vid)
+        # Instagram: as mídias de um carrossel têm o mesmo link (o do post); só o número da mídia identifica cada uma
+        dup = self.manager.find_duplicate("" if site == "Instagram" else url, vid)
         if dup:
             res["duplicate"] = {"id": dup.id, "name": dup.display_name, "when": dup.completed_at, "path": dup.save_path}
         return res
@@ -376,6 +385,7 @@ class VortexService:
                 ids.append(item.id)
             return {"ids": ids}
         meta = dict(data.get("meta") or {})
+        meta.pop("preinfo", None)    # formatos lidos na página só entram pelas mídias de post (validados lá)
         meta.setdefault("page_url", str(data.get("page") or data.get("referer") or ""))
         item = self.manager.add(str(data.get("url")), filename=str(data.get("filename") or ""), meta=meta,
                                 convert=str(data.get("convert") or ""),
@@ -420,15 +430,11 @@ class VortexService:
                 filename = naming.post_media_name(post, index, total, ext)
                 meta["title"] = filename.rsplit(".", 1)[0]
             if pre:
-                meta["preinfo"] = pre
-                try:
-                    meta["duration"] = int(float(e.get("duration") or 0))
-                except (TypeError, ValueError):
-                    pass
+                meta["duration"] = int(_num(e.get("duration"), 0, 30 * 86400))
             quality = str(e.get("quality") or "")[:10] if via == "video" else ""
             container = str(e.get("container") or "")[:10] if via == "video" else ""
             item = self.manager.add(url, filename=filename, kind=via, meta=meta, quality=quality, container=container,
-                                    category=str(data.get("category") or "")[:100],
+                                    category=str(data.get("category") or "")[:100], preinfo=pre,
                                     referer=post_url if via == "http" else "", user_agent=str(data.get("userAgent") or ""),
                                     start_now=data.get("startNow", True) is not False,
                                     proxy=tor.proxy_for(data, url, self.settings))
@@ -444,17 +450,20 @@ class VortexService:
         pre = e.get("preinfo")
         if not isinstance(pre, dict) or not isinstance(pre.get("formats"), list):
             return None
-        keep = ("format_id", "url", "ext", "vcodec", "acodec", "width", "height", "fps", "tbr", "abr", "filesize")
         formats = []
         for f in pre["formats"][:60]:
-            if isinstance(f, dict) and str(f.get("url") or "").startswith("https://") and len(str(f["url"])) <= 8192:
-                formats.append({k: f[k] for k in keep if isinstance(f.get(k), (str, int, float)) and f.get(k) != ""})
+            if not isinstance(f, dict) or not str(f.get("url") or "").startswith("https://") or len(str(f["url"])) > 8192:
+                continue
+            g = {k: str(f[k])[:60] for k in ("format_id", "ext", "vcodec", "acodec") if isinstance(f.get(k), str) and f[k]}
+            g["url"] = str(f["url"])
+            for k, hi in (("width", 16384), ("height", 16384), ("fps", 1000), ("tbr", 1e6), ("abr", 1e6), ("filesize", 1e13)):
+                v = _num(f.get(k), 0, hi)
+                if v > 0:
+                    g[k] = int(v) if k in ("width", "height", "filesize") else v
+            formats.append(g)
         if not formats:
             return None
-        try:
-            index = max(0, int(pre.get("index") or 0))
-        except (TypeError, ValueError):
-            index = 0
+        index = int(_num(pre.get("index"), 0, 1000))
         return {"formats": formats, "site": str(pre.get("site") or "")[:40], "id": key, "referer": post_url,
                 "index": index or None}
 
@@ -517,11 +526,12 @@ class VortexService:
         remember_cookies(data.get("cookieJar"))
         if data.get("quick") and not data.get("prefetch"):
             res = self.quick_probe(data)
-            if res:
-                if data.get("network") == "tor":
-                    res["network"] = "tor"
-                res["categories"] = self._categories()
-                return res
+            if not res:     # dados da página não servem: a extensão pede a análise completa (sem esperar aqui)
+                return {"ok": False, "code": "noquick", "error": "Os dados da página não bastam para montar o painel."}
+            if data.get("network") == "tor":
+                res["network"] = "tor"
+            res["categories"] = self._categories()
+            return res
         url = str(data.get("url") or "")
         # chave estável: página + post + frames (as mídias capturadas mudam a cada segundo e não entram)
         key = json.dumps([url, sorted(str(c.get("url")) for c in data.get("candidates") or []
@@ -571,7 +581,7 @@ class VortexService:
             if key and str(data.get("version") or "") != VERSION:
                 self.push("extension_outdated", {"browser": browser, "key": key, "version": str(data.get("version") or "")})
         s = self.settings
-        return {"ok": True, "ask": bool(s.get("ask_video_options")),
+        return {"ok": True, "ask": bool(s.get("ask_video_options")), "ffmpeg": bool(find_ffmpeg(self.settings)),
                 "alwaysBest": bool(s.get("always_best")), "categories": self.info()["categories"],
                 "social": {"imageButton": bool(s.get("social_image_button", True)), "shortcut": bool(s.get("social_shortcut", True)),
                            "skipDupes": bool(s.get("social_skip_dupes", True)), "captions": bool(s.get("social_captions", True)),

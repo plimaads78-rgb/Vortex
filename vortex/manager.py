@@ -184,7 +184,7 @@ class DownloadManager:
     def add(self, url: str, filename: str = "", kind: str = "auto", quality: str = "", container: str = "",
             connections: int | None = None, save_dir: str = "", category: str = "", referer: str = "",
             cookies: str = "", user_agent: str = "", start_now: bool = True, scheduled_at: float = 0.0,
-            meta: dict | None = None, convert: str = "", proxy: str = "") -> DownloadItem:
+            meta: dict | None = None, convert: str = "", proxy: str = "", preinfo: dict | None = None) -> DownloadItem:
         url = url.strip()
         meta = meta or {}
         if kind == "auto":
@@ -209,8 +209,8 @@ class DownloadManager:
         if kind == "telegram":
             item.tg = dict(meta.get("tg") or {}) or None
         item.caption = str(meta.get("caption") or "")[:5000]
-        if kind == "video" and isinstance(meta.get("preinfo"), dict):
-            item.preinfo = meta["preinfo"]
+        if kind == "video" and isinstance(preinfo, dict):
+            item.preinfo = preinfo   # já validado pelo serviço (mídias de post lidas na página)
         prof = self.profile_for(url) or self.profile_for(item.page_url)
         social = "" if category or (prof and prof.get("category")) or kind == "telegram" else self.social_folder_for(url, item.page_url)
         if item.convert and kind == "video" and not quality:
@@ -461,7 +461,9 @@ class DownloadManager:
         dest = unique_path(folder / name)
         shutil.move(str(temp_file), str(dest))
         self._write_caption(item, dest)
-        item.preinfo = None   # links da página (expiram): não precisam ficar guardados depois de baixar
+        # links da página expiram: não ficam guardados; fica só a posição no carrossel (para "Baixar de novo" pelo post)
+        idx = (item.preinfo or {}).get("index") if isinstance(item.preinfo, dict) else None
+        item.preinfo = {"index": idx} if idx else None
         use_server = self.settings.get("timestamp_mode") == "server" and item.last_modified
         stamp(dest, item.last_modified if use_server else now)
         shutil.rmtree(item.temp_dir, ignore_errors=True)

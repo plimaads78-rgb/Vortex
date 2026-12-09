@@ -362,28 +362,30 @@ def probe(url: str, settings, use_cache: bool = True, proxy: str = "") -> dict:
 def build_qualities(formats: list, duration: float, has_ffmpeg: bool) -> list:
     """Qualidades do painel a partir dos formatos (do yt-dlp ou lidos da própria página do site).
 
-    O id é a altura em pixels, que é o que o seletor de formatos usa; o rótulo é o lado menor, como os sites mostram
-    (vídeo em pé 1080×1920 = "1080p", não "1920p")."""
+    Tudo pelo lado menor do vídeo, como os sites mostram: em pé, 1080×1920 = "1080p" (id "1080"), e o mesmo id vale
+    para vídeos deitados (format_options ordena por "res", o lado menor)."""
     formats = [f for f in formats if isinstance(f, dict)]
     videos = [f for f in formats if f.get("vcodec") not in (None, "none") and (f.get("height") or 0) > 0]
     audios = [f for f in formats if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
     best_audio = max(audios, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
     audio_size = _size(best_audio, duration) if best_audio else 0
 
-    qualities, labels = [], set()
-    for h in sorted({int(f["height"]) for f in videos}, reverse=True):
-        candidates = [f for f in videos if int(f["height"]) == h]
+    groups: dict[int, list] = {}
+    for f in videos:
+        h = int(f["height"])
+        groups.setdefault(min(h, int(f.get("width") or h)), []).append(f)
+    qualities = []
+    for short in sorted(groups, reverse=True):
+        if short < 240:
+            continue
+        candidates = groups[short]
         if not has_ffmpeg:
             candidates = [f for f in candidates if f.get("acodec") not in (None, "none")] or candidates
         top = max(candidates, key=lambda f: f.get("tbr") or 0)
-        short = min(h, int(top.get("width") or h))
-        if short < 240 or f"{short}p" in labels:
-            continue
-        labels.add(f"{short}p")
         size = _size(top, duration)
         if top.get("acodec") in (None, "none"):
             size += audio_size
-        qualities.append({"id": str(h), "label": f"{short}p", "height": h, "res": short, "size": size,
+        qualities.append({"id": str(short), "label": f"{short}p", "height": short, "size": size,
                           "fps": int(top.get("fps") or 0)})
         if len(qualities) >= 7:
             break
@@ -401,15 +403,21 @@ def build_qualities(formats: list, duration: float, has_ffmpeg: bool) -> list:
 def page_formats(items: list) -> list:
     """Formatos lidos da própria página do site (YouTube: dados do player; Instagram: versões e manifesto DASH),
     no mesmo formato do yt-dlp — só para montar o painel na hora, sem esperar a análise."""
+    def num(v, hi):
+        try:
+            x = float(v or 0)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return None if x != x or x < 0 or x > hi else x       # NaN, negativos, infinito e absurdos: descartados
+
     out = []
     for f in items[:120] if isinstance(items, list) else []:
         if not isinstance(f, dict):
             continue
-        try:
-            w, h = int(f.get("w") or 0), int(f.get("h") or 0)
-            size, tbr, fps = int(float(f.get("size") or 0)), float(f.get("tbr") or 0), float(f.get("fps") or 0)
-        except (TypeError, ValueError):
+        vals = [num(f.get("w"), 16384), num(f.get("h"), 16384), num(f.get("size"), 1e13), num(f.get("tbr"), 1e6), num(f.get("fps"), 1000)]
+        if None in vals:
             continue
+        w, h, size, tbr, fps = int(vals[0]), int(vals[1]), int(vals[2]), vals[3], vals[4]
         video, audio = bool(f.get("video")), bool(f.get("audio"))
         if not (video or audio) or (video and h <= 0):
             continue
@@ -421,6 +429,9 @@ def page_formats(items: list) -> list:
 
 # ------------------------------------------------------------------ download
 def format_options(quality: str, container: str, has_ffmpeg: bool) -> dict:
+    """Formato do yt-dlp para a qualidade escolhida. A qualidade é o lado menor do vídeo, como os sites mostram
+    ("1080" = 1080p, com o vídeo deitado ou em pé): o yt-dlp ordena por "res" (o lado menor) e fica com o maior até esse
+    limite — ou o menor acima dele, se não houver. Assim a mesma escolha vale para vídeos deitados e em pé."""
     quality = quality or "best"
     if quality == "audio":
         container = container if container in AUDIO_CONTAINERS else "mp3"
@@ -429,20 +440,26 @@ def format_options(quality: str, container: str, has_ffmpeg: bool) -> dict:
         return {"format": "ba/b", "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": container,
                                                       "preferredquality": "192"}]}
     container = container if container in VIDEO_CONTAINERS else "mp4"
-    limit = "" if quality == "best" else f"[height<={int(quality)}]"
+    try:
+        limit = 0 if quality == "best" else max(0, int(quality))
+    except (TypeError, ValueError):
+        limit = 0
+    res = [f"res:{limit}"] if limit else []
     if not has_ffmpeg:
-        return {"format": f"b{limit}[ext={container}]/b{limit}/b"}
-    opts = {"format": f"bv*{limit}+ba/b{limit}/b"}
+        opts = {"format": f"b[ext={container}]/b"}
+        if res:
+            opts["format_sort"] = res
+        return opts
     if container == "mp4":
-        opts["format_sort"] = ["res", "fps", "vcodec:h264", "acodec:m4a"]
-        opts["merge_output_format"] = "mp4/mkv"
-        opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
-    elif container == "webm":
-        opts["format"] = f"bv*{limit}[ext=webm]+ba[ext=webm]/bv*{limit}+ba/b{limit}/b"
-        opts["merge_output_format"] = "webm/mkv"
+        return {"format": "bv*+ba/b", "format_sort": (res or ["res"]) + ["fps", "vcodec:h264", "acodec:m4a"],
+                "merge_output_format": "mp4/mkv", "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]}
+    if container == "webm":
+        opts = {"format": "bv*[ext=webm]+ba[ext=webm]/bv*+ba/b", "merge_output_format": "webm/mkv"}
     else:
-        opts["merge_output_format"] = "mkv"
-        opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mkv"}]
+        opts = {"format": "bv*+ba/b", "merge_output_format": "mkv",
+                "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mkv"}]}
+    if res:
+        opts["format_sort"] = res
     return opts
 
 
@@ -533,6 +550,9 @@ class VideoDownloader:
             if not isinstance(f, dict) or not str(f.get("url") or "").startswith("https://") or len(str(f["url"])) > 8192:
                 continue
             g = {k: f[k] for k in self._PRE_KEYS if f.get(k) not in (None, "")}
+            for k in ("width", "height", "fps", "tbr", "abr", "filesize"):
+                if k in g and not isinstance(g[k], (int, float)):
+                    g.pop(k)
             g["format_id"] = str(g.get("format_id") or f"f{i}")[:40]
             g.setdefault("ext", "mp4")
             g.setdefault("vcodec", "none")
@@ -580,6 +600,7 @@ class VideoDownloader:
         logger = _Logger()
         self.item.detail = "Preparando…" if pre else "Analisando link…"
         index = (getattr(self.item, "preinfo", None) or {}).get("index") if pre is None else None
+        index = index if isinstance(index, int) and 0 < index <= 1000 else None
 
         def fetch(o):
             if index:

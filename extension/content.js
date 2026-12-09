@@ -341,13 +341,16 @@
     // a mídia aberta: o número dela está no endereço (/stories/perfil/NÚMERO/)
     if (ref.pk) { try { current = (await igJson(`/api/v1/media/${ref.pk}/info/`)).items?.[0] || null; } catch (e) { diag.push(e.message); } }
     let reelId = ref.highlight ? `highlight:${ref.highlight}` : current?.user?.pk ? String(current.user.pk) : "";
-    if (!reelId && ref.user) reelId = await igUserId(ref.user, diag);
+    if (!reelId && ref.user && !(await igCaptured(ref))) reelId = await igUserId(ref.user, diag);
     // anúncios patrocinados vêm misturados aos stories na página: nunca entram (nem stories de outro perfil)
     const isAd = (i) => !!(i && (i.ad_id || i.ad_metadata || i.injected || i.is_ad || i.is_sponsored || i.ad_action || i.ad_header_style));
     const owner = (o, i) => String((i && i.user && i.user.username) || (o && o.user && o.user.username) || "");
     const mine = (o, i) => !ref.user || !owner(o, i) || owner(o, i) === ref.user;
     const clean = (o) => (o ? { ...o, items: (o.items || []).filter((i) => !isAd(i) && mine(o, i)) } : null);
-    if (reelId) {
+    // 1º: os stories que a própria página carregou para mostrar (não depende da API, que às vezes responde 500)
+    const seen = await igCaptured(ref);
+    if (seen) { reel = clean(seen); if (!reel.items.length) reel = null; }
+    if (!reel && reelId) {
       try {
         const j = await igJson(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(reelId)}`);
         reel = clean((j.reels && j.reels[reelId]) || (j.reels_media || [])[0] || null);
@@ -372,6 +375,20 @@
     return { post: { url: location.origin + location.pathname, author: reel.user?.username || ref.user || "", authorName: reel.user?.full_name || "",
       text, id: ref.highlight || ref.pk || ref.user || "", kind: ref.highlight ? "highlight" : "story" },
     items, current: ref.pk ? items.findIndex((x) => x.key === `ig:${ref.pk}`) : -1, barIndex: ref.pk ? -1 : igStoryIndex(items.length), partial };
+  }
+  // stories guardados pelo igpage.js (no mundo da página; Chrome/Edge/Opera). Firefox: não há o gancho → null.
+  const igCapturedCache = new Map();
+  async function igCaptured(ref) {
+    const k = `${ref.user || ""}|${ref.highlight || ""}`;
+    if (igCapturedCache.has(k) && Date.now() - igCapturedCache.get(k).t < 1500) return igCapturedCache.get(k).d;
+    let d = null;
+    if (typeof window.wrappedJSObject === "undefined") {
+      const raw = await Promise.race([send({ type: "ig-data", user: ref.user || "", highlight: ref.highlight || "" }), sleep(1500).then(() => "")]);
+      try { d = JSON.parse(raw || "null"); } catch { d = null; }
+      if (!d || !Array.isArray(d.items) || !d.items.length) d = null;
+    }
+    igCapturedCache.set(k, { d, t: Date.now() });
+    return d;
   }
   /* Story aberto pela barra do feed (endereço sem o número da mídia): qual deles está na tela, pela barra de progresso
      do topo (um traço por story; os já vistos cheios, o atual pela metade). -1 quando não dá para ter certeza. */
@@ -1160,7 +1177,8 @@
       return !!postUrlFor(t);   // vídeos do Instagram: pela API da página (o yt-dlp fica de reserva)
     }
     const igProblem = (why) => `Não consegui ler as mídias ${igStoryRef() ? "deste story" : "deste post"}. `
-      + (NET === "instagram" ? "Abra o post ou o story numa aba própria (clique na data dele) e tente de novo." : "Abra o post e tente de novo.")
+      + (NET === "instagram" ? (igStoryRef() ? "Recarregue a página (F5) e abra o story de novo — depois de atualizar o Vortex, a aba precisa ser recarregada uma vez para o botão enxergar os stories. Se continuar, abra o story numa aba própria (clique na data dele)."
+        : "Abra o post ou o story numa aba própria (clique na data dele) e tente de novo.") : "Abra o post e tente de novo.")
       + (why ? `\nDiagnóstico: ${why}` : "");
     function sendItems(r, items, extra = {}) {
       const batch = items.map(({ key, type, via, url, thumb, ext, index, total, done, force, quality, container, preinfo, duration }) =>

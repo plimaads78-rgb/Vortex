@@ -1,5 +1,15 @@
 # Registro de mudanças
 
+## 1.5.4 — 09/12/2026
+
+**Stories abertos pela barra do feed**
+- O Instagram passou a recusar a leitura dos stories ("reels_media 500"), e um story aberto pela barra do feed não deixa
+  os dados na página — o botão mostrava "Não consegui ler as mídias deste story". Agora a extensão guarda, na própria
+  aba, os stories que o Instagram carrega para mostrar na tela (só lê o que a página já recebeu; nada sai da aba) e usa
+  esses dados primeiro, sem depender da API. Anúncios e stories de outros perfis continuam de fora.
+- Abas do Instagram que já estavam abertas passam a guardar os stories carregados depois da atualização; se o aviso
+  aparecer, recarregue a página (F5) uma vez — o próprio aviso agora diz isso.
+
 ## 1.5.3 — 09/12/2026
 
 **Instagram: mais qualidades**

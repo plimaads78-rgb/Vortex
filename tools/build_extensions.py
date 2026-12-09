@@ -22,6 +22,8 @@ def gecko_manifest(kind: str) -> dict:
     m["manifest_version"] = 2
     m["background"] = {"scripts": ["build.js", "common.js", "ytdata.js", "background.js"], "persistent": True}
     # Firefox: os dados do player do YouTube são lidos pelo próprio script de conteúdo (wrappedJSObject)
+    # scripts no "mundo" da página (Manifest V3) ficam de fora no V2 do Firefox
+    m["content_scripts"] = [cs for cs in m.get("content_scripts", []) if cs.get("world") != "MAIN"]
     for cs in m.get("content_scripts", []):
         if "content.js" in cs.get("js", []) and "ytdata.js" not in cs["js"]:
             cs["js"] = ["ytdata.js"] + cs["js"]

@@ -231,6 +231,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           return reply(r && typeof r.result === "string" ? r.result : "");
         } catch { return reply(""); }
       }
+      case "ig-data": {   // stories que a própria página do Instagram carregou (guardados pelo igpage.js)
+        if (!chrome.scripting || !chrome.scripting.executeScript || !sender.tab) return reply("");
+        try {
+          const [r] = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN",
+            func: (user, hl) => (window.__vortexIg ? window.__vortexIg.get(user, hl) : ""), args: [String(msg.user || ""), String(msg.highlight || "")] });
+          return reply(r && typeof r.result === "string" ? r.result : "");
+        } catch { return reply(""); }
+      }
       case "version": {
         const mine = chrome.runtime.getManifest().version;
         if (msg.have && msg.have !== mine) selfUpdate(true);   // a página já tem a versão nova: recarrega o fundo
@@ -268,6 +276,9 @@ async function injectOpenTabs() {
     if (t.id == null || t.id < 0 || t.discarded || !/^https?:/i.test(t.url || "")) continue;
     try {
       if (!gecko && chrome.scripting && chrome.scripting.executeScript) {
+        if (/^https:\/\/www\.instagram\.com\//.test(t.url || "")) {   // passa a guardar os stories que a aba carregar daqui em diante
+          await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["igpage.js"], world: "MAIN" }).catch(() => {});
+        }
         await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] });
       } else if (chrome.tabs.executeScript) {
         await chrome.tabs.executeScript(t.id, { file: "ytdata.js", allFrames: true });

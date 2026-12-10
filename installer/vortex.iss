@@ -2,7 +2,7 @@
 ; Gerado automaticamente pelo GitHub Actions — veja .github/workflows/build.yml
 
 #ifndef AppVersion
-  #define AppVersion "1.6.0"
+  #define AppVersion "1.7.0"
 #endif
 
 [Setup]

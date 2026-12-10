@@ -185,7 +185,7 @@ const NavWaves = (() => {
   const all = new Map();
   let raf = 0, lastT = 0, lastDraw = 0;
   const rnd = (a, b) => a + Math.random() * (b - a);
-  const still = () => document.body.classList.contains("lite") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = () => motionOff();
   const STYLE = [   // cor, espessura, brilho, opacidade
     ["#ff3d4b", 1.4, 7, 0.9], ["#ff8a93", 1, 4, 0.55], ["#f0303d", 0.8, 0, 0.35],
   ];
@@ -279,6 +279,63 @@ function focusItem() {
   if (sel && sel.status === "downloading") return sel;
   return S.items.filter((i) => i.status === "downloading").sort((a, b) => b.speed - a.speed)[0] || null;
 }
+/* ------------------------------------------------------------ painel: barras de aurora + blob
+   Barras que sobem e descem como uma aurora e um brilho ("blob") que segue o mouse com inércia.
+   Leve de propósito: as barras só animam transform (a placa de vídeo faz o trabalho, sem layout nem repintura a cada
+   quadro, sem desfoque ao vivo); o blob só calcula enquanto está se movendo e para sozinho quando chega. Com a janela
+   escondida nada roda; "Efeitos visuais leves" e "movimento reduzido" do Windows deixam tudo parado. */
+const motionOff = () => document.body.classList.contains("lite") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const AURA = (() => {
+  const n = 18, out = [];
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;   // sempre o mesmo desenho
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    // "montanha" com o pico sob o título, mais uma variação por barra
+    const k = Math.min(1, 0.42 + 0.58 * Math.exp(-((u - 0.36) ** 2) / 0.07) + (rnd() - 0.5) * 0.16);
+    // as últimas barras somem aos poucos (sem corte seco antes do cartão da direita)
+    const o = u < 0.5 ? 1 : Math.max(0.04, 1 - ((u - 0.5) / 0.5) ** 1.3);
+    out.push({ k: Math.max(0.3, k), o, v: 1 + Math.floor(rnd() * 4), d: 2.6 + rnd() * 2.8, l: -rnd() * 6 });
+  }
+  return out;
+})();
+const heroBackHTML = () => `<div class="aura" aria-hidden="true">${AURA.map((b) =>
+  `<span style="--k:${b.k.toFixed(3)};opacity:${b.o.toFixed(2)}"><i class="a${b.v}" style="animation-duration:${b.d.toFixed(2)}s;animation-delay:${b.l.toFixed(2)}s"></i></span>`).join("")}</div>
+  <div class="flutes"></div><div class="fade"></div><div class="blob" aria-hidden="true" style="${HeroBlob.style()}"><i></i><b></b></div>`;
+const HeroBlob = (() => {
+  // O mouse só define o alvo (no máximo ~12 vezes por segundo); o caminho até lá é uma transição de transform, feita
+  // pela placa de vídeo — por isso o blob segue com inércia sem custar um cálculo por quadro.
+  let tx = NaN, ty = NaN, last = 0, timer = 0, over = false, rect = null;
+  const rest = (r) => [r.width * 0.3, r.height * 0.24];   // parado: onde ficava o brilho fixo de antes
+  const box = () => rect || (rect = $("#hero")?.getBoundingClientRect() || null);
+  const css = () => (Number.isNaN(tx) ? "" : `transform:translate3d(${tx.toFixed(0)}px,${ty.toFixed(0)}px,0)`);
+  function apply(slow) {
+    const el = $("#hero .blob"); if (!el || Number.isNaN(tx)) return;
+    el.style.transitionDuration = slow ? "1.1s" : "";
+    el.style.transform = `translate3d(${tx.toFixed(0)}px,${ty.toFixed(0)}px,0)`;
+    el.classList.toggle("near", over);
+  }
+  function aim(e) {
+    const r = box(); if (!r) return;
+    const follow = !!e && !motionOff();
+    if (follow) { tx = e.clientX - r.left; ty = e.clientY - r.top; } else [tx, ty] = rest(r);
+    over = follow;
+    clearTimeout(timer);
+    const now = performance.now(), wait = 80 - (now - last);
+    if (!follow || wait <= 0) { last = now; apply(!follow); }
+    else timer = setTimeout(() => { last = performance.now(); apply(false); }, wait);
+  }
+  function bind() {
+    const h = $("#hero"); if (!h) return;
+    h.addEventListener("pointerenter", () => { rect = null; }, { passive: true });
+    h.addEventListener("pointermove", aim, { passive: true });
+    h.addEventListener("pointerleave", () => aim(null));
+    new ResizeObserver(() => { rect = null; if (!over) aim(null); }).observe(h);
+    aim(null);
+  }
+  return { bind, style: css };
+})();
+
 function renderHero() {
   const hero = $("#hero"), it = focusItem();
   const key = it ? `a:${it.id}` : `idle:${S.paired}`;
@@ -287,6 +344,9 @@ function renderHero() {
     hero.innerHTML = it ? heroActiveHTML(it) : heroIdleHTML();
     $("#open-add").hidden = !it;   // sem downloads ativos, o painel já tem o "Novo download" (fica só ele)
   }
+  // energia das barras: calmas parado; mais altas conforme a velocidade do download
+  const energy = it ? Math.min(1, 0.8 + 0.2 * Math.min(1, (it.speed || 0) / 8e6)) : 0.74;
+  if (Math.abs((S.heroEnergy || 0) - energy) > 0.03) { S.heroEnergy = energy; hero.style.setProperty("--energy", energy.toFixed(2)); }
   if (!it) return;
   const [v, u] = speedParts(it.speed);
   const ht = $("#h-title"); if (ht && ht.textContent !== it.name) ht.textContent = it.name;
@@ -308,7 +368,7 @@ function renderHero() {
 }
 function heroActiveHTML(it) {
   const thumb = it.thumbnail ? `<div class="thumb-bg" style="background-image:url('${esc(it.thumbnail)}')"></div>` : "";
-  return `<div class="glow"></div><div class="flutes"></div>${thumb}<div class="fade"></div>
+  return `${heroBackHTML()}${thumb}
   <div class="hero-body">
     <div class="hero-left"><span class="tag">BAIXANDO · ${it.kind === "video" ? "VÍDEO" : "ARQUIVO"}${S.stats.active > 1 ? ` · ${S.stats.active} ATIVOS` : ""}</span>
       <div><div class="big" id="h-speed"></div><div class="hero-meta" id="h-meta"></div></div></div>
@@ -321,7 +381,7 @@ function heroActiveHTML(it) {
     </div></div>`;
 }
 function heroIdleHTML() {
-  return `<div class="glow"></div><div class="flutes"></div><div class="fade"></div>
+  return `${heroBackHTML()}
   <div class="hero-body">
     <div class="hero-left"><span class="tag">PRONTO</span>
       <div><div class="big">Cole um link<br>e o Vortex cuida do resto.</div></div></div>
@@ -814,13 +874,16 @@ function openItemMenu(id, anchor, at) {
     }
   };
   const gone = () => closeItemMenu();
+  // rolar a lista de verdade fecha o menu; um ajuste pequeno (o fim de uma rolagem suave) não
+  const list = $("#list"), top0 = list.scrollTop;
+  const scrolled = () => { if (Math.abs(list.scrollTop - top0) > 24) closeItemMenu(); };
   // o clique/botão direito que abriu o menu já passou do mousedown: dá para escutar já
   document.addEventListener("mousedown", outside, true);
   document.addEventListener("keydown", key, true); window.addEventListener("resize", gone);
-  $("#list").addEventListener("scroll", gone, { passive: true });
+  list.addEventListener("scroll", scrolled, { passive: true });
   S.itemMenu = { id, anchor, el, off() {
     document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", key, true);
-    window.removeEventListener("resize", gone); $("#list").removeEventListener("scroll", gone);
+    window.removeEventListener("resize", gone); list.removeEventListener("scroll", scrolled);
   } };
   if (!at) el.querySelector(".im-item")?.focus({ preventScroll: true });
 }
@@ -2083,6 +2146,7 @@ function openSetup() {
 
 /* ------------------------------------------------------------ ligações fixas */
 function bindStatic() {
+  HeroBlob.bind();
   $("#open-add").addEventListener("click", () => openAdd());
   $("#open-palette").addEventListener("click", openPalette);
   $("#open-settings").addEventListener("click", () => openSettings());

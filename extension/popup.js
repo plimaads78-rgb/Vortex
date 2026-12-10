@@ -50,6 +50,17 @@
     else { $("connect-text").textContent = (r && r.error) || "Não foi possível conectar."; $("pair").disabled = false; }
   });
 
+  // X: lote das mídias da página (perfil, linha do tempo, busca, salvos) — abre o painel na própria aba
+  if (tab?.id != null && /^https:\/\/(?:mobile\.)?(?:x|twitter)\.com\//.test(tab.url || "")) {
+    $("xlot").hidden = false;
+    $("xlot-open").addEventListener("click", async () => {
+      let r = null;
+      try { r = await chrome.tabs.sendMessage(tab.id, { type: "vortex-page-lot" }, { frameId: 0 }); } catch { r = null; }
+      if (r && r.ok) return window.close();
+      $("xlot").querySelector("p").textContent = "Recarregue a página do X (F5) e tente de novo.";
+    });
+  }
+
   // mídias
   media = (await chrome.runtime.sendMessage({ type: "media-list", tabId: tab?.id })) || [];
   const groupOf = (m) => TYPES.find(([, , kinds]) => kinds.includes(m.type))?.[0] || "doc";

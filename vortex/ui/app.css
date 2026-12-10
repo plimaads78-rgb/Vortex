@@ -125,14 +125,38 @@ kbd { font: 500 10px var(--mono); padding: 2px 6px; border-radius: 5px; border: 
   position: relative; flex-shrink: 0; height: 188px; border-radius: 16px; overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.1); background: var(--bg2);
 }
-.hero .glow {
-  position: absolute; left: 40px; top: -50px; width: 440px; height: 290px; border-radius: 50%;
-  background: radial-gradient(circle, #ff2a3a, rgba(229, 32, 46, .35) 45%, rgba(229, 32, 46, 0) 70%); filter: blur(18px);
-  transition: opacity .6s var(--ease);
-}
-.hero.idle .glow { opacity: .45; }
-/* Sem desfoque "ao vivo" aqui: o brilho já é suave, e um desfoque sobre algo que se mexe
-   obriga a placa de vídeo a refazer a cena o tempo todo. */
+/* Barras de aurora: só transform animado (fica na placa de vídeo, sem layout nem repintura a cada quadro).
+   Sem desfoque "ao vivo": o degradê de cada barra já é suave, e um desfoque sobre algo que se mexe obriga a placa de
+   vídeo a refazer a cena o tempo todo. --energy (0–1) deixa as barras mais altas enquanto baixa. */
+.hero .aura { position: absolute; inset: 0 30% 0 0; display: flex; align-items: flex-end; pointer-events: none;
+  transform-origin: 50% 100%; transform: scaleY(var(--energy, .74)); transition: transform 1.4s var(--ease); }
+.hero .aura span { flex: 1; height: 100%; display: flex; align-items: flex-end; transform-origin: 50% 100%; transform: scaleY(var(--k, 1)); }
+.hero .aura i { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; will-change: transform;
+  background: linear-gradient(to top, rgba(255, 112, 124, .8), rgba(240, 48, 61, .66) 20%, rgba(196, 22, 40, .4) 52%, rgba(120, 8, 22, .14) 78%, rgba(0, 0, 0, 0));
+  animation: aura1 4s ease-in-out infinite alternate; }
+.hero .aura i.a2 { animation-name: aura2; }
+.hero .aura i.a3 { animation-name: aura3; }
+.hero .aura i.a4 { animation-name: aura4; }
+@keyframes aura1 { 0% { transform: scaleY(.42); } 35% { transform: scaleY(.86); } 65% { transform: scaleY(.58); } 100% { transform: scaleY(.97); } }
+@keyframes aura2 { 0% { transform: scaleY(.72); } 40% { transform: scaleY(.38); } 75% { transform: scaleY(.9); } 100% { transform: scaleY(.55); } }
+@keyframes aura3 { 0% { transform: scaleY(.55); } 30% { transform: scaleY(.95); } 60% { transform: scaleY(.46); } 100% { transform: scaleY(.8); } }
+@keyframes aura4 { 0% { transform: scaleY(.9); } 45% { transform: scaleY(.5); } 80% { transform: scaleY(1); } 100% { transform: scaleY(.62); } }
+/* Blob: brilho que segue o mouse (posição pelo JS, só transform). Dois degradês que respiram em ritmos diferentes dão
+   o contorno orgânico sem animar formas nem cores. */
+.hero .blob { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; will-change: transform;
+  transition: transform .5s cubic-bezier(.22, .68, .26, 1); }
+.hero .blob i, .hero .blob b { position: absolute; left: -230px; top: -150px; width: 460px; height: 300px; border-radius: 50%;
+  transition: opacity .5s var(--ease); }
+.hero .blob i { background: radial-gradient(closest-side, rgba(255, 84, 98, .5), rgba(240, 48, 61, .21) 48%, rgba(240, 48, 61, .06) 74%, rgba(240, 48, 61, 0));
+  animation: blob1 7s ease-in-out infinite; opacity: .75; }
+.hero .blob b { left: -150px; top: -110px; width: 300px; height: 220px;
+  background: radial-gradient(closest-side, rgba(255, 150, 160, .3), rgba(255, 70, 85, .12) 55%, rgba(255, 70, 85, 0));
+  animation: blob2 5.2s ease-in-out infinite; opacity: .6; }
+.hero .blob.near i { opacity: 1; }
+.hero .blob.near b { opacity: 1; }
+@keyframes blob1 { 0%, 100% { transform: translate(0, 0) scale(1); } 33% { transform: translate(26px, -12px) scale(1.08, .94); } 66% { transform: translate(-20px, 10px) scale(.94, 1.07); } }
+@keyframes blob2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-34px, 16px) scale(1.15, .9); } }
+.hero-left .tag, .hero .big, .hero-meta { text-shadow: 0 1px 16px rgba(0, 0, 0, .5); }
 .hero .flutes {
   position: absolute; inset: 0 42% 0 0;
   background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .1) 0, rgba(255, 255, 255, .02) 5px, rgba(0, 0, 0, 0) 14px, rgba(0, 0, 0, .45) 24px);
@@ -470,7 +494,7 @@ select.input option { background: #141418; }
 
 /* ---------- efeitos leves (Configurações › Avançado) ---------- */
 body.lite *, body.lite *::before, body.lite *::after { backdrop-filter: none !important; animation: none !important; }
-body.lite .backdrop::before, body.lite .hero .glow { filter: none; }
+body.lite .backdrop::before { filter: none; }
 body.lite .side { background: #0d0d10; }
 
 /* ---------- lista: cabeçalho de colunas, células, densidade ---------- */
@@ -549,16 +573,16 @@ body.lite .side { background: #0d0d10; }
 .nav-ind.on { opacity: 1; }
 .nav-ind canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
 .nav-ind .bar { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 3px; overflow: hidden; z-index: 1;
-  background: var(--neon); box-shadow: 0 0 5px rgba(240, 48, 61, .95), 0 0 13px rgba(240, 48, 61, .55);
-  animation: neon 2.6s ease-in-out infinite; }
+  background: var(--neon); box-shadow: 0 0 4px rgba(240, 48, 61, .9); }
+/* o brilho que pulsa é uma camada própria: anima só a opacidade (placa de vídeo), não a sombra (que obrigaria a
+   repintar a cada quadro) */
+.nav-ind::after { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 3px; pointer-events: none;
+  box-shadow: 0 0 8px 1px rgba(255, 92, 104, .95), 0 0 20px 2px rgba(240, 48, 61, .7); animation: neon 2.6s ease-in-out infinite; will-change: opacity; }
 .nav-ind .bar::before { content: ""; position: absolute; left: 0; right: 0; top: -200%; height: 300%;
   background: linear-gradient(180deg, #ff9aa2, #f0303d, #a90f1b, #f0303d, #ff9aa2) 0 0 / 100% 33.3334% repeat-y;
   animation: flow 1.7s linear infinite; will-change: transform; }
 @keyframes flow { to { transform: translateY(33.3333%); } }
-@keyframes neon {
-  0%, 100% { box-shadow: 0 0 4px rgba(240, 48, 61, .9), 0 0 11px rgba(240, 48, 61, .45); }
-  50% { box-shadow: 0 0 7px rgba(255, 92, 104, 1), 0 0 20px rgba(240, 48, 61, .8); }
-}
+@keyframes neon { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 .nav-item[aria-current="true"] { text-shadow: 0 0 12px rgba(8, 8, 10, .9); }
 
 /* ---------- painel de detalhes: player, redimensionar, cinema ---------- */

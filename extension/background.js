@@ -137,7 +137,8 @@ const IS_TOR = typeof VORTEX_BUILD !== "undefined" && VORTEX_BUILD.browser === "
 
 async function addToVortex(payload) {
   if (IS_TOR) payload.network = "tor";   // o Vortex baixa pela rede Tor (não expõe o IP e abre .onion)
-  const batchVideo = payload.mode === "batch" && (payload.batch || []).some((b) => b.via === "video");
+  const batchVideo = payload.mode === "batch" && [...(payload.batch || []), ...(payload.groups || []).flatMap((g) => (g && g.batch) || [])]
+    .some((b) => b && b.via === "video");
   // lote de mídias de um post: as imagens são links diretos (sem cookies); vídeos pelo yt-dlp usam a sessão do site
   if (payload.mode !== "video" && payload.mode !== "batch" && !payload.cookies) payload.cookies = await cookieHeader(payload.url);
   if (payload.mode === "video" || batchVideo) { const jar = await cookieJar(payload.url); if (jar.length) payload.cookieJar = jar; }
@@ -239,6 +240,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           return reply(r && typeof r.result === "string" ? r.result : "");
         } catch { return reply(""); }
       }
+      case "x-data": {   // posts com mídia que a própria página do X carregou (guardados pelo xpage.js)
+        if (!chrome.scripting || !chrome.scripting.executeScript || !sender.tab) return reply("");
+        try {
+          const [r] = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN",
+            func: () => (window.__vortexX ? window.__vortexX.get() : "") });
+          return reply(r && typeof r.result === "string" ? r.result : "");
+        } catch { return reply(""); }
+      }
       case "version": {
         const mine = chrome.runtime.getManifest().version;
         if (msg.have && msg.have !== mine) selfUpdate(true);   // a página já tem a versão nova: recarrega o fundo
@@ -278,6 +287,9 @@ async function injectOpenTabs() {
       if (!gecko && chrome.scripting && chrome.scripting.executeScript) {
         if (/^https:\/\/www\.instagram\.com\//.test(t.url || "")) {   // passa a guardar os stories que a aba carregar daqui em diante
           await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["igpage.js"], world: "MAIN" }).catch(() => {});
+        }
+        if (/^https:\/\/(?:mobile\.)?(?:x|twitter)\.com\//.test(t.url || "")) {   // passa a guardar os posts que a aba carregar
+          await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["xpage.js"], world: "MAIN" }).catch(() => {});
         }
         await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] });
       } else if (chrome.tabs.executeScript) {

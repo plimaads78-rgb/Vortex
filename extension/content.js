@@ -928,6 +928,11 @@
       .tile .badge { position: absolute; left: 7px; bottom: 7px; padding: 2px 7px; border-radius: 8px; background: rgba(0,0,0,.66); color: #fff; font: 700 10.5px "Segoe UI", system-ui, sans-serif; }
       .tile .res { position: absolute; right: 7px; bottom: 7px; padding: 2px 6px; border-radius: 8px; background: rgba(0,0,0,.55); color: #d4d4d8; font: 10px Consolas, monospace; }
       .tile .dn { position: absolute; left: 6px; right: 6px; top: 50%; transform: translateY(-50%); padding: 4px 0; border-radius: 8px; background: rgba(0,0,0,.6); text-align: center; color: #fff; font: 700 11px "Segoe UI", system-ui, sans-serif; }
+      .chip-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: rgba(255,255,255,.16); }
+      .lot .note-row { display: flex; align-items: center; gap: 8px; color: #b9b9c0; font-size: 12px; }
+      .lot .note-row span { flex: 1; }
+      .lot .lnk.wide { align-self: flex-start; }
+      .grid .empty { grid-column: 1 / -1; padding: 18px 6px; color: #a8a8b0; font-size: 12.5px; line-height: 1.5; text-align: center; }
       .lot .foot { display: flex; align-items: center; gap: 10px; }
       .lot .foot .muted { flex: 1; font-size: 11.5px; }
       .lot .foot .go { padding: 0 18px; min-width: 150px; }
@@ -1080,7 +1085,10 @@
       const doIt = () => { if (panelOpen || menuOpen || overUi) return; pill.classList.remove("on"); pill.style.display = "none"; shown = false; };
       if (now) { overUi = false; doIt(); } else hideTimer = setTimeout(doIt, mode === "hotcorner" ? 450 : 700);
     }
-    function closeAll() { panelOpen = false; menuOpen = false; lotOpen = false; lot = null; panel.style.display = "none"; menu.style.display = "none"; lotEl.style.display = "none"; }
+    function closeAll() {
+      if (lot && lot.page) stopPageLot();
+      panelOpen = false; menuOpen = false; lotOpen = false; lot = null; panel.style.display = "none"; menu.style.display = "none"; lotEl.style.display = "none";
+    }
 
     let last = 0;
     const allVideos = document.getElementsByTagName("video");
@@ -1466,6 +1474,7 @@
       lotEl.innerHTML = `<div class="head"><div class="t"><b>${esc(who)}</b><span>${esc(`${kind} · ${counts}`)}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
         ${r.post.text && r.post.kind === "post" ? `<div class="cap">${esc(r.post.text.slice(0, 220))}</div>` : ""}
         ${r.partial && NET === "instagram" ? `<div class="warn">O Instagram não entregou a lista completa; aqui está a mídia que está na tela.<span class="diag">Diagnóstico: ${esc(r.partial)}</span></div>` : ""}
+        ${NET === "x" && r.post.kind === "post" ? `<button class="lnk wide" type="button" data-pagelot>Baixar em lote as mídias desta página (perfil, linha do tempo, busca…) →</button>` : ""}
         <div class="bar"><div class="chips">${(nImg && nVid ? [["all", "Tudo"], ["image", `Imagens · ${nImg}`], ["video", `Vídeos · ${nVid}`]] : [])
           .map(([k, l]) => `<button class="chip ${k === filter ? "on" : ""}" type="button" data-f="${k}">${l}</button>`).join("")}</div>
           <button class="lnk" type="button" data-all>${shown.length && shown.every((i) => i.sel) ? "Desmarcar todas" : "Marcar todas"}</button></div>
@@ -1477,7 +1486,9 @@
       const b = e.target.closest("button"); if (!b) return;
       e.stopPropagation();
       if (b.hasAttribute("data-x")) return closeAll();
+      if (b.hasAttribute("data-pagelot")) return openPageLot();
       if (!lot) return;
+      if (lot.page) return pageLotClick(b);
       if (b.dataset.i !== undefined) { const it = lot.r.items[Number(b.dataset.i)]; if (it) it.sel = !it.sel; return renderLot(); }
       if (b.dataset.f) { lot.filter = b.dataset.f; return renderLot(); }
       if (b.hasAttribute("data-all")) {
@@ -1496,6 +1507,232 @@
       }
     });
 
+    /* ---------- X: lote da página. Várias postagens de uma vez: as mídias que o próprio X carregou nesta aba (guardadas
+       pelo xpage.js: fotos originais e o MP4 de maior qualidade) mais as que estão na tela. A lista cresce enquanto a
+       página rola; "Rolar e carregar" rola sozinho até o fim. Envia agrupado por post (nome "@autor - texto (1 de 3)"). */
+    const X_PROFILE = /^\/([A-Za-z0-9_]{1,15})(?:\/(media|with_replies|highlights|articles|likes|superfollows))?\/?$/;
+    const X_NOT_USER = /^(home|explore|search|notifications|messages|i|settings|compose|login|logout|signup|tos|privacy|jobs|premium|lists|communities|bookmarks|hashtag)$/i;
+    function xProfile() {
+      const m = X_PROFILE.exec(location.pathname);
+      return m && !X_NOT_USER.test(m[1]) ? { user: m[1], likes: m[2] === "likes" } : null;
+    }
+    function xPageKey() {
+      const p = location.pathname.replace(/\/+$/, "") || "/";
+      let m;
+      if ((m = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/.exec(p))) return `status:${m[2]}`;
+      if ((m = /^\/i\/lists\/(\d+)/.exec(p))) return `list:${m[1]}`;
+      if (/^\/i\/bookmarks/.test(p)) return "bookmarks";
+      if (/^\/(home|search|explore|notifications)\b/.test(p)) return p.split("/")[1];
+      if ((m = /^\/([A-Za-z0-9_]{1,15})(?:\/(media|with_replies|highlights|articles|likes|superfollows))?$/.exec(p))) return `user:${m[1].toLowerCase()}${m[2] === "likes" ? ":likes" : ""}`;
+      return p;
+    }
+    const xTime = (id) => { try { return Number(BigInt(id) >> 22n) + 1288834974657; } catch { return 0; } };
+    const strip = ({ el, ...rest }) => rest;
+    // um post guardado pelo xpage.js → as mídias no formato do lote (mesmas chaves do botão: o "Já baixada" vale nos dois)
+    function xFromData(p) {
+      const url = `https://x.com/${p.user || "i"}/status/${p.id}`;
+      const nVideos = p.media.filter((m) => m.type === "video").length;
+      const items = p.media.map((m) => (m.type === "image"
+        ? { key: `x:${m.mid}`, type: "image", via: "http", url: m.url, thumb: m.thumb, ext: m.ext, base: m.mid, w: m.w, h: m.h }
+        : { key: `x:v:${p.id}:${m.n}`, type: "video", via: m.url ? "http" : "video", url: m.url || (nVideos > 1 ? `${url}/video/${m.n}` : url),
+          thumb: m.thumb, ext: "mp4", w: m.w, h: m.h, duration: m.duration, gif: !!m.gif }));
+      return { post: { url, author: p.user, authorName: p.name, text: p.text, id: p.id, kind: "post" }, items: numbered(items),
+        t: xTime(p.id) || p.t, page: p.page, dom: false };   // ordem pelo número do post (mais novo primeiro)
+    }
+    // os posts que estão na tela agora (também no Firefox, que não guarda os dados da página)
+    function xFromDom() {
+      const out = [], key = xPageKey();
+      for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
+        if (art.closest('[data-testid="placementTracking"]')) continue;        // anúncio
+        const link = [...art.querySelectorAll('a[href*="/status/"]')].find((a) => a.querySelector("time") && !a.closest('div[role="link"]'));
+        if (!link) continue;
+        let url = ""; try { url = FEED.clean(new URL(link.getAttribute("href"), location.origin).href); } catch { /* */ }
+        if (!url) continue;
+        const r = xPost(art, url);
+        if (r.items.length) out.push({ post: r.post, items: r.items.map(strip), t: xTime(r.post.id), page: key, dom: true });
+      }
+      return out;
+    }
+    async function openPageLot() {
+      closeAll(); panelOpen = true; lotOpen = true; lotEl.style.display = "flex";
+      const prof = xProfile();
+      lot = { page: true, filter: "all", scope: prof && !prof.likes ? "owner" : "page", prof, key: xPageKey(), posts: new Map(), sel: new Map(),
+        done: new Set(), skip: true, auto: null, timer: 0, end: false };
+      lotEl.innerHTML = `<div class="head"><div class="t"><b>Lendo as mídias da página…</b><span>Posts que o X já carregou nesta aba</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
+        <div class="skel" style="width:90%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:80%"></div>`;
+      placeLot();
+      await pageLotRefresh();
+      if (lot && lot.page) lot.timer = setInterval(pageLotRefresh, 1500);
+    }
+    function stopPageLot() {
+      if (!lot) return;
+      clearInterval(lot.timer); lot.timer = 0;
+      if (lot.auto) { clearInterval(lot.auto.iv); lot.auto = null; }
+    }
+    let refreshing = false;
+    async function pageLotRefresh() {
+      if (!lotOpen || !lot || !lot.page || refreshing) return;
+      refreshing = true;
+      try {
+        const cur = lot, raw = await send({ type: "x-data" });
+        if (lot !== cur) return;
+        let data = null; try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+        const put = (r) => { const old = cur.posts.get(r.post.id); if (!old || (old.dom && !r.dom)) cur.posts.set(r.post.id, r); };
+        for (const p of (data && data.posts) || []) if (p && p.id && Array.isArray(p.media)) put(xFromData(p));
+        for (const r of xFromDom()) put(r);
+        cur.key = xPageKey();
+        // mídias novas: já baixadas começam desmarcadas (como no lote do post)
+        const fresh = [...cur.posts.values()].flatMap((r) => r.items).filter((it) => !cur.sel.has(it.key));
+        for (let i = 0; i < fresh.length; i += 400) {
+          const part = fresh.slice(i, i + 400);
+          const chk = await send({ type: "check", keys: part.map((it) => it.key) });
+          if (lot !== cur) return;
+          if (chk) { cur.skip = chk.skip !== false; for (const k of chk.done || []) cur.done.add(k); }
+          for (const it of part) cur.sel.set(it.key, !(cur.done.has(it.key) && cur.skip));
+        }
+        renderPageLot();
+      } finally { refreshing = false; }
+    }
+    function pageLotView() {
+      const { prof, scope, filter, key } = lot;
+      const posts = [...lot.posts.values()].filter((r) => (scope === "owner" && prof
+        ? String(r.post.author || "").toLowerCase() === prof.user.toLowerCase()
+        : r.page === key || r.dom)).sort((a, b) => b.t - a.t);
+      const all = posts.flatMap((r) => r.items.map((it) => ({ it, r })));
+      const shown = all.filter(({ it }) => filter === "all" || it.type === filter);
+      return { posts, all, shown };
+    }
+    const pageTile = (it, r, n) => `<button class="tile ${lot.sel.get(it.key) ? "on" : ""}" type="button" data-k="${esc(it.key)}" aria-pressed="${!!lot.sel.get(it.key)}"
+        title="${esc(`@${r.post.author || ""}${r.post.text ? ` · ${r.post.text.slice(0, 120)}` : ""}`)}" aria-label="${it.type === "video" ? "Vídeo" : "Imagem"} ${n} de @${esc(r.post.author || "")}${lot.done.has(it.key) ? ", já baixada" : ""}">
+        ${it.thumb ? `<img src="${esc(it.thumb)}" alt="" loading="lazy" draggable="false">` : `<span class="ph">${it.type === "video" ? "▶" : "▢"}</span>`}
+        <span class="ck"></span><span class="num">${n}</span>
+        ${it.type === "video" ? `<span class="badge">${it.gif ? "GIF" : `▶ ${it.duration ? fmtDur(it.duration) : "Vídeo"}`}</span>` : ""}
+        ${lot.done.has(it.key) ? `<span class="dn">Já baixada</span>` : ""}</button>`;
+    function renderPageLot() {
+      if (!lot || !lot.page) return;
+      const { posts, all, shown } = pageLotView();
+      const nImg = all.filter(({ it }) => it.type === "image").length, nVid = all.length - nImg;
+      const sel = all.filter(({ it }) => lot.sel.get(it.key));
+      const counts = [nImg && `${nImg} ${nImg === 1 ? "imagem" : "imagens"}`, nVid && `${nVid} ${nVid === 1 ? "vídeo" : "vídeos"}`].filter(Boolean).join(" e ") || "nenhuma mídia ainda";
+      const who = lot.scope === "owner" && lot.prof ? `@${lot.prof.user}` : "Esta página";
+      const auto = lot.auto ? `Carregando… ${posts.length} posts` : lot.end ? "Chegou ao fim da página" : "Role a página para carregar mais: a lista cresce sozinha.";
+      const frame = lotEl.querySelector(".grid[data-page]");
+      if (!frame) {
+        lotEl.innerHTML = `<div class="head"><div class="t"><b data-who></b><span data-sub></span></div><button class="x" data-x aria-label="Fechar">×</button></div>
+          <div class="note-row"><span data-auto></span><button class="lnk" type="button" data-scroll></button></div>
+          <div class="bar"><div class="chips" data-chips></div><button class="lnk" type="button" data-all></button></div>
+          <div class="grid" data-page role="group" aria-label="Mídias"></div>
+          <div class="foot"><span class="muted">Salva em X › Imagens e Vídeos · nomes “@autor - texto (1 de 3)”</span><button class="go" type="button" data-go></button></div>`;
+      }
+      const $ = (q) => lotEl.querySelector(q);
+      $("[data-who]").textContent = who;
+      $("[data-sub]").textContent = `${posts.length} ${posts.length === 1 ? "post" : "posts"} · ${counts}`;
+      $("[data-auto]").textContent = auto;
+      $("[data-scroll]").textContent = lot.auto ? "Parar" : "Rolar e carregar tudo";
+      const scopeChips = lot.prof && !lot.prof.likes ? [["s:owner", `Só de @${lot.prof.user}`, lot.scope === "owner"], ["s:page", "Tudo nesta página", lot.scope === "page"]] : [];
+      const typeChips = nImg && nVid ? [["f:all", "Tudo", lot.filter === "all"], ["f:image", `Imagens · ${nImg}`, lot.filter === "image"], ["f:video", `Vídeos · ${nVid}`, lot.filter === "video"]] : [];
+      const chip = ([k, l, on]) => `<button class="chip ${on ? "on" : ""}" type="button" data-c="${k}">${esc(l)}</button>`;
+      const chipHtml = scopeChips.map(chip).join("") + (scopeChips.length && typeChips.length ? `<span class="chip-sep" aria-hidden="true"></span>` : "") + typeChips.map(chip).join("");
+      if ($("[data-chips]").innerHTML !== chipHtml) $("[data-chips]").innerHTML = chipHtml;
+      $("[data-all]").textContent = shown.length && shown.every(({ it }) => lot.sel.get(it.key)) ? "Desmarcar todas" : "Marcar todas";
+      const go = $("[data-go]");
+      go.disabled = !sel.length; go.textContent = sel.length ? `Baixar ${sel.length}` : "Nada selecionado";
+      // grade: só acrescenta/reordena o que mudou (as miniaturas não recarregam e a rolagem não volta ao topo)
+      const grid = $("[data-page]"), have = new Map([...grid.children].map((el) => [el.dataset.k, el]));
+      shown.forEach(({ it, r }, i) => {
+        let el = have.get(it.key);
+        const state = `${lot.sel.get(it.key) ? 1 : 0}${lot.done.has(it.key) ? 1 : 0}${i + 1}`;
+        if (!el || el.dataset.s !== state) {
+          const tmp = document.createElement("div"); tmp.innerHTML = pageTile(it, r, i + 1);
+          const fresh = tmp.firstElementChild; fresh.dataset.s = state;
+          if (el) { const img = el.querySelector("img"), nimg = fresh.querySelector("img"); if (img && nimg) nimg.replaceWith(img); el.replaceWith(fresh); }
+          el = fresh;
+        }
+        have.delete(it.key);
+        if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null);
+      });
+      for (const el of have.values()) el.remove();
+      if (!shown.length && !grid.querySelector(".empty")) grid.insertAdjacentHTML("beforeend", `<div class="empty">${lot.posts.size ? "Nada neste filtro." : "Nenhuma mídia carregada ainda. Role a página (ou use “Rolar e carregar tudo”); se a aba já estava aberta antes de atualizar a extensão, recarregue com F5."}</div>`);
+      else if (shown.length) grid.querySelector(".empty")?.remove();
+      placeLot();
+    }
+    function autoScroll(on) {
+      if (!lot || !lot.page) return;
+      if (lot.auto) { clearInterval(lot.auto.iv); lot.auto = null; }
+      if (on) {
+        lot.end = false;
+        const a = { idle: 0, n: lot.posts.size, h: document.documentElement.scrollHeight, started: Date.now() };
+        a.iv = setInterval(() => {
+          if (!lotOpen || !lot || lot.auto !== a) return clearInterval(a.iv);
+          window.scrollBy(0, Math.round(innerHeight * 0.9));
+          const n = lot.posts.size, h = document.documentElement.scrollHeight;
+          a.idle = n === a.n && h === a.h ? a.idle + 1 : 0; a.n = n; a.h = h;
+          // fim: nada novo e a página parou de crescer por ~6 s (ou 20 min rolando)
+          if (a.idle >= 6 || Date.now() - a.started > 20 * 60e3) { clearInterval(a.iv); lot.auto = null; lot.end = true; renderPageLot(); }
+        }, 1000);
+        lot.auto = a;
+      }
+      renderPageLot();
+    }
+    async function pageLotClick(b) {
+      if (b.dataset.k !== undefined) {
+        lot.sel.set(b.dataset.k, !lot.sel.get(b.dataset.k));
+        return renderPageLot();
+      }
+      if (b.dataset.c) {
+        const [kind, v] = b.dataset.c.split(":");
+        if (kind === "s") lot.scope = v; else lot.filter = v;
+        lotEl.querySelector(".grid[data-page]").scrollTop = 0;
+        return renderPageLot();
+      }
+      if (b.hasAttribute("data-scroll")) return autoScroll(!lot.auto);
+      if (b.hasAttribute("data-all")) {
+        const { shown } = pageLotView();
+        const on = !shown.every(({ it }) => lot.sel.get(it.key));
+        for (const { it } of shown) lot.sel.set(it.key, on);
+        return renderPageLot();
+      }
+      if (b.hasAttribute("data-go")) {
+        const { shown } = pageLotView();
+        const groups = new Map();
+        for (const { it, r } of shown) {
+          if (!lot.sel.get(it.key)) continue;
+          if (!groups.has(r.post.id)) groups.set(r.post.id, { post: { ...r.post, pageTitle: document.title }, batch: [] });
+          const { key, type, via, url, thumb, ext, index, total, duration } = it;
+          groups.get(r.post.id).batch.push({ key, type, via, url, thumb, ext, index, total, duration, force: lot.done.has(key) });
+        }
+        if (!groups.size) return;
+        stopPageLot();
+        b.textContent = "Enviando…"; b.disabled = true;
+        const list = [...groups.values()];
+        const res = await send({ type: "add", payload: { mode: "batch", url: location.href, page: location.href, groups: list,
+          post: { url: location.href, author: lot.scope === "owner" && lot.prof ? lot.prof.user : "", kind: "page" } } });
+        pageLotDone(res, list.length);
+      }
+    }
+    // o resultado aparece no próprio painel (aberto pelo ícone da extensão, pode não haver botão na tela)
+    function pageLotDone(res, nPosts) {
+      if (!lotOpen || !lot) return;
+      const ok = res && res.ok !== false && !res.error;
+      const n = ok ? res.count || (res.ids || []).length : 0, k = ok ? res.skipped || 0 : 0;
+      const title = !ok ? (res && res.code === "offline" ? "O Vortex está fechado" : res && res.code === "unpaired" ? "Conecte a extensão ao Vortex" : "Não foi possível enviar")
+        : n ? `${n} ${n === 1 ? "mídia enviada" : "mídias enviadas"} ao Vortex ✓` : "Tudo já estava baixado ✓";
+      const sub = !ok ? (res && res.error) || "Abra o Vortex e tente de novo." : `${nPosts} ${nPosts === 1 ? "post" : "posts"}${k ? ` · ${k} já ${k === 1 ? "baixada" : "baixadas"}` : ""}`;
+      lotEl.innerHTML = `<div class="head"><div class="t"><b>${esc(title)}</b><span>${esc(sub)}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>`;
+      placeLot();
+      const cur = lot;
+      if (ok) setTimeout(() => { if (lot === cur) closeAll(); }, 2600);
+    }
+    // pedido do ícone da extensão (popup): abre o lote da página
+    if (NET === "x" && IS_TOP) {
+      try {
+        chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+          if (!alive() || !msg || msg.type !== "vortex-page-lot") return;
+          openPageLot(); reply({ ok: true });
+        });
+      } catch { /* extensão recarregada */ }
+    }
+
     // Alt+S: salva a mídia que está sob o mouse (imagem ou vídeo), sem clicar no botão
     function mediaAt(x, y) {
       if (x < 0) return null;
@@ -1503,9 +1740,14 @@
       return vids[vids.length - 1] || imageAt(x, y, true);
     }
     document.addEventListener("keydown", async (e) => {
-      if (e.code !== "KeyS" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || social.shortcut === false) return;
+      if (e.code !== "KeyS" || !e.altKey || e.ctrlKey || e.metaKey || social.shortcut === false) return;
       const el = e.composedPath()[0] || e.target;
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""))) return;
+      if (e.shiftKey) {   // Alt+Shift+S no X: lote das mídias da página
+        if (NET !== "x" || !IS_TOP) return;
+        e.preventDefault(); e.stopPropagation();
+        return lotOpen && lot && lot.page ? closeAll() : openPageLot();
+      }
       const t = mediaAt(px, py);
       if (!t) return;
       e.preventDefault(); e.stopPropagation();

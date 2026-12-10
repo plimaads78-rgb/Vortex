@@ -1,5 +1,25 @@
 # Registro de mudanças
 
+## 1.7.0 — 10/12/2026
+
+**Lote de imagens e vídeos do X (Twitter)**
+- Baixe de uma vez as mídias de um perfil ou da página aberta (linha do tempo, busca, salvos, listas): pelo ícone da
+  extensão (“Lote de mídias do X”), pelo atalho Alt+Shift+S na página ou pelo link no lote de um post.
+- Fotos no tamanho original e vídeos/GIFs no MP4 de maior qualidade, lidos do que o próprio X carregou na aba (nada é
+  pedido ao site); anúncios nunca entram. No perfil, “Só de @perfil” deixa reposts de fora; “Tudo nesta página” inclui.
+- A lista cresce enquanto a página rola; “Rolar e carregar tudo” desce sozinho até o fim. O que já foi baixado vem
+  desmarcado. Cada mídia recebe o nome do próprio post (“@autor - texto (1 de 3)”) e vai para X › Imagens/Vídeos.
+- No Firefox, entram as mídias dos posts que passam pela tela.
+
+**Painel principal animado**
+- Barras de aurora em vermelho que sobem e descem (mais altas durante os downloads) e um brilho que segue o mouse pelo
+  painel. Animações feitas pela placa de vídeo: nada de recálculo de layout por quadro; param com a janela escondida e
+  com “Efeitos visuais leves” ou movimento reduzido do Windows.
+- O pulso neon do marcador da barra lateral ficou bem mais leve (anima só a opacidade de uma camada própria).
+
+**Lista**
+- O menu ⋯ não fecha mais sozinho com o fim de uma rolagem suave da lista.
+
 ## 1.6.0 — 09/12/2026
 
 **Botão sobre os vídeos (Instagram)**

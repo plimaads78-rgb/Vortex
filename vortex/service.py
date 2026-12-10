@@ -371,6 +371,8 @@ class VortexService:
         tg_res = self._add_telegram(data)
         if tg_res is not None:
             return tg_res
+        if isinstance(data.get("groups"), list):
+            return self._add_post_groups(data)
         if isinstance(data.get("batch"), list):
             return self._add_post_media(data)
         mode = data.get("mode") if data.get("mode") in ("video", "http") else "auto"
@@ -449,6 +451,22 @@ class VortexService:
         return {"ok": True, "ids": ids, "count": len(ids), "skipped": skipped,
                 "duplicate": not ids and skipped > 0}
 
+    def _add_post_groups(self, data: dict) -> dict:
+        """Lote de várias postagens (ex.: o lote da página do X): cada grupo é um post com as mídias escolhidas dele, e
+        cada mídia ganha o nome do próprio post ("@autor - texto (1 de 3).jpg")."""
+        ids, skipped, total = [], 0, 0
+        for g in data.get("groups") or []:
+            if not isinstance(g, dict) or not isinstance(g.get("batch"), list) or not isinstance(g.get("post"), dict):
+                continue
+            batch = [e for e in g["batch"] if isinstance(e, dict)][:40]
+            if total + len(batch) > 3000:     # um lote enorme por engano não trava o Vortex
+                break
+            total += len(batch)
+            res = self._add_post_media({**data, "post": g["post"], "batch": batch, "groups": None})
+            ids += res.get("ids") or []
+            skipped += res.get("skipped") or 0
+        return {"ok": True, "ids": ids, "count": len(ids), "skipped": skipped, "duplicate": not ids and skipped > 0}
+
     @staticmethod
     def _post_preinfo(e: dict, key: str, post_url: str) -> dict | None:
         """Formatos do vídeo lidos pela extensão na página (só links https; o resto é descartado)."""
@@ -512,10 +530,11 @@ class VortexService:
         self._mark_seen(str(data.get("url") or ""))
         res = self.add(data, from_browser=True)
         if not data.get("silent") and (res.get("id") or res.get("ids")) and not res.get("duplicate"):
-            if isinstance(data.get("batch"), list):
+            if isinstance(data.get("batch"), list) or isinstance(data.get("groups"), list):
                 n = len(res.get("ids") or [])
                 author = str((data.get("post") or {}).get("author") or "").lstrip("@")
-                name = (f"{n} mídias" if n > 1 else "1 mídia") + (f" de @{author}" if author else "")
+                posts = len([g for g in data.get("groups") or [] if isinstance(g, dict)])
+                name = (f"{n} mídias" if n > 1 else "1 mídia") + (f" de @{author}" if author else f" de {posts} posts" if posts > 1 else "")
             else:
                 name = data.get("filename") or data.get("meta", {}).get("title") or name_from_url(str(data.get("url")))
             self.push("browser_added", {"name": name})

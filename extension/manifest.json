@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vortex Downloader",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Botão de download sobre os vídeos, captura das mídias da página e envio de downloads para o Vortex.",
   "permissions": [
     "contextMenus",
@@ -38,6 +38,19 @@
       ],
       "js": [
         "igpage.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://mobile.x.com/*",
+        "https://mobile.twitter.com/*"
+      ],
+      "js": [
+        "xpage.js"
       ],
       "world": "MAIN",
       "run_at": "document_start"

@@ -72,7 +72,7 @@ input, textarea { user-select: text; }
 .nav-item:hover { background: rgba(255, 255, 255, 0.04); }
 .nav-item { position: relative; z-index: 1; }
 .nav-item[aria-current="true"] { color: #fff; font-weight: 700; }
-.nav-item[aria-current="true"] .count { color: var(--orange-hi); }
+.nav-item[aria-current="true"] .count { color: #ff8a93; }
 .nav-item .count { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .nav-item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
 .nav-item .dot.red { background: var(--red2); }
@@ -213,6 +213,15 @@ kbd { font: 500 10px var(--mono); padding: 2px 6px; border-radius: 5px; border: 
 .name { min-width: 0; }
 .name .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .name .m { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+/* colunas escolhidas que não couberam na largura: aparecem aqui, com rótulo, quebrando em até 3 linhas */
+.name .m > span + span::before { content: "·"; margin: 0 7px; color: var(--dim); opacity: .7; }
+.name .m.has-ov { white-space: normal; text-overflow: clip; line-height: 1.55; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.name .m.has-ov > span { white-space: nowrap; margin-right: 13px; }
+.name .m.has-ov > span + span::before { content: none; }
+.name .m .ov { color: var(--muted); }
+.name .m .ov i { font-style: normal; color: var(--dim); margin-right: 5px; }
+.list[data-details="off"] .name .m.has-ov { display: -webkit-box; }
+.list[data-details="off"] .name .m.has-ov .mt { display: none; }
 .cell-size { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
 .prog { display: flex; align-items: center; gap: 9px; }
 .prog .bar-line { flex: 1; height: 3px; }
@@ -514,18 +523,43 @@ body.lite .side { background: #0d0d10; }
 .pv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
 .pv-foot { display: flex; justify-content: flex-end; }
 
-/* ---------- barra lateral: marcador laranja que desliza, com degradê em movimento ---------- */
+/* menu de opções do download (⋯ ou botão direito) */
+.item-menu { width: auto; min-width: 236px; max-width: 320px; padding: 6px; gap: 0; z-index: 75; }
+.im-title { padding: 5px 10px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.im-item { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: none; color: var(--soft); font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.im-item svg { flex: none; color: var(--muted); }
+.im-item:hover, .im-item:focus-visible { background: rgba(255, 255, 255, .07); color: #fff; outline: none; }
+.im-item:hover svg, .im-item:focus-visible svg { color: #fff; }
+.im-item.danger, .im-item.danger svg { color: #ff8a93; }
+.im-item.danger:hover, .im-item.danger:focus-visible { background: rgba(229, 32, 46, .16); color: #ffb3b9; }
+.im-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.path-chip { font-size: 11.5px; padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); word-break: break-all; }
+.row.menu-open { background: rgba(255, 255, 255, .05); border-color: var(--line); }
+.row.menu-open .row-actions { opacity: 1; pointer-events: auto; }
+
+/* ---------- barra lateral: marcador neon (#f0303d) que desliza, com ondas de rádio ----------
+   As ondas são desenhadas num canvas só no espaço livre entre o nome da aba e o número: o texto fica sempre limpo. */
 .nav-wrap { position: relative; }
-.nav-ind { position: absolute; left: 0; right: 0; top: 0; height: 34px; border-radius: 10px; pointer-events: none; opacity: 0;
-  background: linear-gradient(90deg, rgba(255, 122, 26, .26), rgba(255, 122, 26, .07) 70%, rgba(255, 122, 26, 0));
+.nav-ind { --neon: #f0303d; position: absolute; left: 0; right: 0; top: 0; height: 34px; border-radius: 10px; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, rgba(240, 48, 61, .22), rgba(240, 48, 61, .075) 58%, rgba(240, 48, 61, .025));
+  box-shadow: inset 0 0 0 1px rgba(240, 48, 61, .12);
   transition: transform .38s var(--ease), height .38s var(--ease), opacity .2s; }
 .nav-ind.on { opacity: 1; }
-.nav-ind .bar { position: absolute; left: 0; top: 6px; bottom: 6px; width: 4px; border-radius: 4px; overflow: hidden;
-  box-shadow: 0 0 10px rgba(255, 122, 26, .85), 0 0 2px rgba(255, 176, 77, .9); }
+.nav-ind canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+.nav-ind .bar { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 3px; overflow: hidden; z-index: 1;
+  background: var(--neon); box-shadow: 0 0 5px rgba(240, 48, 61, .95), 0 0 13px rgba(240, 48, 61, .55);
+  animation: neon 2.6s ease-in-out infinite; }
 .nav-ind .bar::before { content: ""; position: absolute; left: 0; right: 0; top: -200%; height: 300%;
-  background: linear-gradient(180deg, var(--orange-hi), var(--orange), #ff5a00, var(--orange), var(--orange-hi)) 0 0 / 100% 33.3334% repeat-y;
-  animation: flow 1.6s linear infinite; will-change: transform; }
+  background: linear-gradient(180deg, #ff9aa2, #f0303d, #a90f1b, #f0303d, #ff9aa2) 0 0 / 100% 33.3334% repeat-y;
+  animation: flow 1.7s linear infinite; will-change: transform; }
 @keyframes flow { to { transform: translateY(33.3333%); } }
+@keyframes neon {
+  0%, 100% { box-shadow: 0 0 4px rgba(240, 48, 61, .9), 0 0 11px rgba(240, 48, 61, .45); }
+  50% { box-shadow: 0 0 7px rgba(255, 92, 104, 1), 0 0 20px rgba(240, 48, 61, .8); }
+}
+.nav-item[aria-current="true"] { text-shadow: 0 0 12px rgba(8, 8, 10, .9); }
 
 /* ---------- painel de detalhes: player, redimensionar, cinema ---------- */
 .drawer-grip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; }

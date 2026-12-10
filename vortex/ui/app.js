@@ -168,15 +168,94 @@ function renderNav() {
   $("#conn-label").textContent = S.paired ? "Extensão conectada" : "Conectar o navegador";
   placeNavIndicators();
 }
-/* Marcador laranja que desliza até o filtro/categoria ativo (com degradê em movimento). */
+/* Marcador neon que desliza até o filtro/categoria ativo (com degradê em movimento e ondas de rádio). */
 function placeNavIndicators() {
   for (const [nav, ind] of [["#nav-status", "#ind-status"], ["#nav-cats", "#ind-cats"]]) {
     const n = $(nav), el = $(ind); if (!n || !el) continue;
     const act = n.querySelector('[aria-current="true"]');
     el.classList.toggle("on", !!act);
     if (act) { el.style.transform = `translateY(${act.offsetTop}px)`; el.style.height = `${act.offsetHeight}px`; }
+    NavWaves.place(el, act);
   }
 }
+/* Ondas de rádio no marcador: três linhas finas que trocam de frequência e amplitude ao acaso, sempre com transição
+   suave, desenhadas só no espaço livre entre o nome da aba e o número (nada passa por baixo do texto).
+   Param com a janela escondida; com "Efeitos visuais leves" ou movimento reduzido ficam paradas. */
+const NavWaves = (() => {
+  const all = new Map();
+  let raf = 0, lastT = 0, lastDraw = 0;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const still = () => document.body.classList.contains("lite") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const STYLE = [   // cor, espessura, brilho, opacidade
+    ["#ff3d4b", 1.4, 7, 0.9], ["#ff8a93", 1, 4, 0.55], ["#f0303d", 0.8, 0, 0.35],
+  ];
+  const line = (i) => ({ f: rnd(1.4, 3.8), a: rnd(0.14, 0.34), f2: rnd(5, 11), a2: rnd(0.03, 0.1), p: rnd(0, 6.28),
+    s: rnd(1.1, 2.6) * (i % 2 ? -1 : 1), tf: 0, ta: 0, ta2: 0, t: 0, style: STYLE[i] });
+  function state(el) {
+    let st = all.get(el);
+    if (!st) {
+      const c = document.createElement("canvas"); c.setAttribute("aria-hidden", "true"); el.prepend(c);
+      st = { el, c, lines: [0, 1, 2].map(line), x0: 0, x1: 0, tx0: 0, tx1: 0, on: false };
+      all.set(el, st);
+    }
+    return st;
+  }
+  // espaço livre do item ativo: depois do nome, antes do número
+  function place(el, item) {
+    const st = state(el);
+    st.on = !!item;
+    if (item) {
+      const label = [...item.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("dot") && !c.classList.contains("count"));
+      const count = item.querySelector(".count");
+      const x0 = label ? label.offsetLeft + label.offsetWidth + 12 : 40;
+      const x1 = count && count.textContent.trim() ? count.offsetLeft - 10 : item.clientWidth - 12;
+      st.tx0 = x0; st.tx1 = Math.max(x0, x1);
+      if (!st.x1) { st.x0 = st.tx0; st.x1 = st.tx1; }
+    }
+    wake();
+  }
+  function draw(st, dt) {
+    const { c, el } = st, w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h) return;
+    const k = Math.min(2, window.devicePixelRatio || 1);
+    if (c.width !== Math.round(w * k) || c.height !== Math.round(h * k)) { c.width = Math.round(w * k); c.height = Math.round(h * k); }
+    const g = c.getContext("2d"); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, h);
+    const ease = still() ? 1 : Math.min(1, dt * 6);
+    st.x0 += (st.tx0 - st.x0) * ease; st.x1 += (st.tx1 - st.x1) * ease;
+    const x0 = st.x0, x1 = st.x1, span = x1 - x0;
+    if (span < 18) return;   // nome comprido: sem espaço, sem ondas
+    for (const L of st.lines) {
+      // de tempos em tempos, uma frequência nova (sintonizando): os valores escorregam até ela
+      if ((L.t -= dt) <= 0) { L.tf = rnd(1.2, 4.4); L.ta = rnd(0.1, 0.38); L.ta2 = rnd(0.02, 0.12); L.t = rnd(1.4, 4.2); }
+      const m = Math.min(1, dt * 0.9);
+      L.f += (L.tf - L.f) * m; L.a += (L.ta - L.a) * m; L.a2 += (L.ta2 - L.a2) * m; L.p += L.s * dt;
+      const [color, lw, glow, alpha] = L.style;
+      g.beginPath();
+      for (let x = 0; x <= span; x += 1.5) {
+        const u = x / span, env = Math.sin(Math.PI * u) ** 1.4;   // some nas pontas
+        const y = h / 2 + env * h * (L.a * Math.sin(u * L.f * 6.2832 + L.p) + L.a2 * Math.sin(u * L.f2 * 6.2832 - L.p * 1.9));
+        x ? g.lineTo(x0 + x, y) : g.moveTo(x0, y);
+      }
+      g.globalAlpha = alpha; g.strokeStyle = color; g.lineWidth = lw; g.shadowColor = "rgba(240, 48, 61, .95)"; g.shadowBlur = glow;
+      g.stroke();
+    }
+    g.globalAlpha = 1; g.shadowBlur = 0;
+  }
+  function frame(t) {
+    raf = 0;
+    if (document.hidden) return;
+    const live = [...all.values()].filter((s) => s.on);
+    if (!live.length) return;
+    if (t - lastDraw >= 32 || still()) {   // ~30 quadros por segundo bastam
+      const dt = Math.min(0.1, (t - (lastT || t)) / 1000) || 0.016; lastT = t; lastDraw = t;
+      for (const st of live) draw(st, dt);
+    }
+    if (!still()) raf = requestAnimationFrame(frame);
+  }
+  function wake() { if (!raf) { lastT = 0; raf = requestAnimationFrame(frame); } }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+  return { place, wake };
+})();
 
 function renderTop() {
   const st = S.stats || {};
@@ -281,6 +360,25 @@ const COLS = {
   folder: { label: "Pasta", w: "minmax(150px, .7fr)", min: 150, sort: (i) => i.path || "" },
 };
 const COL_DROP_ORDER = ["folder", "added", "site", "quality", "elapsed", "queue", "format", "started", "finished", "speed", "size", "progress", "status"];
+// o valor de cada coluna em texto (usado na linha abaixo do nome quando a coluna não cabe)
+function colText(c, it) {
+  switch (c) {
+    case "format": return fmtOf(it);
+    case "size": return it.status === "completed" || !it.total ? fmtSize(it.total) : `${fmtSize(it.downloaded)} / ${fmtSize(it.total)}`;
+    case "progress": return it.total || it.status === "completed" ? `${Math.round(it.progress * 100)}%` : "";
+    case "speed": return it.status === "downloading" ? [fmtSpeed(it.speed) || "…", fmtEta(it.eta)].filter(Boolean).join(" · ") : "";
+    case "status": return it.refreshPending ? "Aguardando link" : it.status === "downloading" && it.detail ? it.detail : it.statusLabel;
+    case "queue": return it.queuePos ? `#${it.queuePos}` : "";
+    case "started": return it.started ? fmtTime(it.started) : "";
+    case "finished": return it.completed ? fmtTime(it.completed) : "";
+    case "elapsed": { const e = elapsedOf(it); return e > 0 ? fmtDur(e) || "0:00" : ""; }
+    case "added": return fmtTime(it.created);
+    case "site": return it.site || "";
+    case "quality": return it.kind === "video" ? qualityLabel(it) : "";
+    case "folder": return it.path ? it.path.replace(/[\\/][^\\/]*$/, "") : it.category || "";
+    default: return "";
+  }
+}
 const DEFAULT_COLS = ["size", "progress", "speed", "status", "started", "finished"];
 const DENSITY_THUMB = { compact: 40, comfortable: 64, large: 136 };
 function listPrefs() {
@@ -303,7 +401,7 @@ function fitColumns() {
     const key = JSON.stringify(["grid", P.tile, P.details]);
     const hint = $("#cols-hint"); if (hint) hint.hidden = true;
     if (key === S.colKey) return false;
-    S.colKey = key; S.cols = []; S.rows.clear();
+    S.colKey = key; S.cols = []; S.colsBelow = []; S.rows.clear();
     box.dataset.view = "grid"; box.dataset.details = P.details ? "on" : "off"; delete box.dataset.density;
     box.style.setProperty("--tile-w", `${P.tile}px`);
     return true;
@@ -313,16 +411,17 @@ function fitColumns() {
   let cols = P.cols.slice();
   const total = () => COLS.name.min + cols.reduce((n, c) => n + colWidth(c) + 14, 0);
   for (const c of COL_DROP_ORDER) { if (total() <= avail) break; cols = cols.filter((x) => x !== c); }
+  // o que não cabe como coluna continua à vista: vai para a linha abaixo do nome (na ordem escolhida)
   const hidden = P.cols.filter((c) => !cols.includes(c));
   const hint = $("#cols-hint");
   if (hint) {
     hint.hidden = !hidden.length;
-    hint.textContent = `${hidden.length} ${hidden.length === 1 ? "coluna oculta" : "colunas ocultas"}`;
-    hint.title = `Sem espaço agora: ${hidden.map((c) => COLS[c].label).join(", ")}. Aumente a janela, feche os detalhes ou diminua a miniatura.`;
+    hint.textContent = `${hidden.length} ${hidden.length === 1 ? "coluna" : "colunas"} abaixo do nome`;
+    hint.title = `Sem espaço para ${hidden.length === 1 ? "a coluna" : "as colunas"} ${hidden.map((c) => COLS[c].label).join(", ")}: ${hidden.length === 1 ? "ela aparece" : "elas aparecem"} abaixo do nome de cada download. Aumente a janela, feche os detalhes ou diminua a miniatura para ver em colunas.`;
   }
-  const key = JSON.stringify([cols, P.thumb, P.density, P.details]);
+  const key = JSON.stringify([cols, hidden, P.thumb, P.density, P.details]);
   if (key !== S.colKey) {
-    S.colKey = key; S.cols = cols; S.rows.clear();
+    S.colKey = key; S.cols = cols; S.colsBelow = hidden; S.rows.clear();
     box.style.setProperty("--cols", [P.thumb ? "var(--thumb-w)" : "", COLS.name.w, ...cols.map((c) => COLS[c].w)].filter(Boolean).join(" "));
     box.style.setProperty("--thumb-w", `${P.thumb}px`);
     box.style.setProperty("--thumb-h", `${Math.max(24, Math.round(P.thumb * 9 / 16))}px`);
@@ -421,8 +520,18 @@ function updateRow(row, it) {
   }
   const nEl = row._n || (row._n = row.querySelector(".n")), mEl = row._m || (row._m = row.querySelector(".m"));
   if (r.title !== it.name) { setText(nEl, it.name); nEl.title = it.name; r.title = it.name; }
-  const meta = [it.site, it.kind === "video" ? qualityLabel(it) : "", it.status === "scheduled" ? "agendado " + fmtTime(it.scheduled) : ""].filter(Boolean).join(" · ");
-  setText(mEl, meta || it.category);
+  const details = listPrefs().details;
+  const quality = it.kind === "video" ? qualityLabel(it) : "";
+  const meta = details ? [it.site, quality, it.status === "scheduled" ? "agendado " + fmtTime(it.scheduled) : ""].filter(Boolean).join(" · ") || it.category : "";
+  // colunas escolhidas que não couberam: com rótulo, logo abaixo do nome
+  const below = (S.colsBelow || []).filter((c) => !(details && ((c === "site" && it.site) || (c === "quality" && quality))))
+    .map((c) => [c, colText(c, it)]).filter(([, v]) => v && v !== "—");
+  // espaço entre os campos: é onde a linha pode quebrar
+  const html = [meta ? `<span class="mt">${esc(meta)}</span>` : "", ...below.map(([c, v]) => `<span class="ov"><i>${COLS[c].label}</i>${esc(v)}</span>`)].filter(Boolean).join(" ");
+  if (r.meta !== html) {
+    mEl.innerHTML = html; mEl.classList.toggle("has-ov", below.length > 0); r.meta = html;
+    mEl.title = [meta, ...below.map(([c, v]) => `${COLS[c].label} ${v}`)].filter(Boolean).join(" · ");
+  }
   if (C.format) setText(C.format, fmtOf(it));
   if (C.size) setText(C.size, it.status === "completed" || !it.total ? fmtSize(it.total) : `${fmtSize(it.downloaded)} / ${fmtSize(it.total)}`);
   if (C.progress) {
@@ -501,7 +610,7 @@ function renderSelBar() {
     ${n < total ? `<button class="btn sm ghost" type="button" data-bulk="all" title="Selecionar todos (Ctrl+A)">Todos <span class="mono">${total}</span></button>` : ""}
     <span class="grow"></span>
     ${b("start", I.play, "Iniciar", can.start)}${b("pause", I.pause, "Pausar", can.pause)}${b("restart", RESTART, "Baixar de novo", can.restart)}
-    ${b("copy", I.link, "Copiar links", n)}${b("remove", I.trash, "Excluir…", n, "danger")}
+    ${b("move", MI.move, "Mover…", n)}${b("copy", I.link, "Copiar links", n)}${b("remove", I.trash, "Excluir…", n, "danger")}
     <button class="btn sm icon ghost" type="button" data-bulk="clear" aria-label="Limpar seleção (Esc)" title="Limpar seleção (Esc)">${I.close}</button>`;
 }
 async function bulk(action) {
@@ -514,6 +623,7 @@ async function bulk(action) {
     case "pause": return call("pause", ids((i) => ["downloading", "queued"].includes(i.status)));
     case "restart": return call("restart", ids((i) => i.status !== "downloading"));
     case "copy": await copy(items.map((i) => i.url).join("\n")); return toast({ title: items.length > 1 ? `${items.length} links copiados` : "Link copiado" });
+    case "move": return moveItems(items.map((i) => i.id));
     case "remove": return confirmRemove(items.map((i) => i.id));
     default: return null;
   }
@@ -578,7 +688,7 @@ function openViewMenu(anchor) {
     <div class="pv-sec"><div class="pv-label">MINIATURA <span class="mono" id="pv-thumb">${P.thumb ? P.thumb + " px" : "oculta"}</span></div><input type="range" min="0" max="220" step="4" value="${P.thumb}" id="pv-range" aria-label="Tamanho da miniatura"></div>
     <label class="pv-check"><input type="checkbox" id="pv-details" ${P.details ? "checked" : ""}>Mostrar detalhes abaixo do nome (site, qualidade)</label>
     <div class="pv-sec"><div class="pv-label">COLUNAS</div><div class="pv-cols">${extra.map((c) => `<label class="pv-check"><input type="checkbox" data-col="${c}" ${P.cols.includes(c) ? "checked" : ""}>${COLS[c].label}</label>`).join("")}</div>
-    <div class="dim" style="font-size:11.5px;margin-top:6px">Em janelas estreitas, as menos importantes somem sozinhas.</div></div>
+    <div class="dim" style="font-size:11.5px;margin-top:6px">Em janelas estreitas, as que não couberem aparecem abaixo do nome de cada download.</div></div>
     <div class="pv-foot"><button type="button" class="btn sm ghost" id="pv-reset">Restaurar padrão</button></div>`;
   document.body.append(el);
   const r = anchor.getBoundingClientRect();
@@ -649,8 +759,70 @@ function rowActions(it) {
   if (it.status === "downloading") out.push(b("pause", I.pause, "Pausar"));
   else if (["paused", "error", "queued", "scheduled"].includes(it.status)) out.push(b("start", I.play, it.status === "error" ? "Tentar de novo" : "Iniciar"));
   if (it.status === "completed") out.push(b("open", I.open, "Abrir"), b("folder", I.folder, "Mostrar na pasta"));
-  out.push(b("select", I.more, "Detalhes"));
+  out.push(b("menu", I.more, "Mais opções"));
   return out.join("");
+}
+
+/* Menu de opções do download: botão ⋯ no fim da linha, ou botão direito em qualquer parte dela.
+   (O clique comum na linha abre os detalhes.) */
+const MI = {
+  move: ico('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M9 13h6"/><path d="m13 10 3 3-3 3"/>', 15, 1.9),
+  info: ico('<circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5"/><path d="M12 8h.01"/>', 15, 2),
+  page: ico('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>', 15, 1.8),
+  again: ico('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.3"/><path d="M3.5 3.8v4.5H8"/>', 15, 1.9),
+  top: ico('<path d="M5 4h14"/><path d="M12 20V9"/><path d="m7 13 5-5 5 5"/>', 15, 2),
+};
+function closeItemMenu() {
+  if (!S.itemMenu) return;
+  S.itemMenu.el.remove(); S.itemMenu.off(); document.querySelector(".row.menu-open")?.classList.remove("menu-open"); S.itemMenu = null;
+}
+function openItemMenu(id, anchor, at) {
+  const again = S.itemMenu && S.itemMenu.id === id && anchor && S.itemMenu.anchor === anchor;
+  closeItemMenu(); if (again) return;   // segundo clique no ⋯ fecha
+  const it = S.byId.get(id); if (!it) return;
+  const done = it.status === "completed";
+  const groups = [
+    [done && ["open", I.open, "Abrir"], done && ["folder", I.folder, "Mostrar na pasta"],
+      done && it.media && PLAYABLE.test(ext(it.name)) && ["theater", I.expand, "Ver em tela grande"],
+      it.status === "downloading" && ["pause", I.pause, "Pausar"],
+      ["paused", "queued", "scheduled", "error"].includes(it.status) && ["start", I.play, it.status === "error" ? "Tentar de novo" : "Iniciar agora"]],
+    [["move", MI.move, done ? "Mover para outra pasta…" : "Salvar em outra pasta…"],
+      ["queued", "paused"].includes(it.status) && ["top", MI.top, "Mover para o topo da fila"],
+      ["copy", I.link, "Copiar link"], it.page && ["page", MI.page, "Abrir página de origem"],
+      it.status !== "downloading" && ["restart", MI.again, "Baixar de novo"]],
+    [["select", MI.info, "Detalhes"]],
+    [["remove", I.trash, "Excluir…", "danger"]],
+  ].map((g) => g.filter(Boolean)).filter((g) => g.length);
+  const el = document.createElement("div");
+  el.className = "popover item-menu"; el.setAttribute("role", "menu"); el.setAttribute("aria-label", `Opções de ${it.name}`);
+  el.innerHTML = `<div class="im-title" title="${esc(it.name)}">${esc(it.name)}</div>` + groups.map((g) => g.map(([a, icon, label, cls]) =>
+    `<button type="button" role="menuitem" class="im-item ${cls || ""}" data-act="${a}" data-id="${esc(it.id)}">${icon}<span>${label}</span></button>`).join("")).join('<div class="im-sep"></div>');
+  document.body.append(el);
+  // ao lado do ⋯ (alinhado pela direita), ou onde o botão direito foi clicado; sempre dentro da janela
+  const w = el.offsetWidth, h = el.offsetHeight, r = anchor ? anchor.getBoundingClientRect() : null;
+  let x = r ? r.right - w : at.x, y = r ? r.bottom + 6 : at.y;
+  if (y + h > innerHeight - 8) y = r ? Math.max(8, r.top - h - 6) : Math.max(8, innerHeight - h - 8);
+  el.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x))}px`; el.style.top = `${Math.max(8, y)}px`;
+  S.rows.get(id)?.classList.add("menu-open");
+  const outside = (e) => { if (S.itemMenu && S.itemMenu.el === el && !el.contains(e.target) && !(anchor && anchor.contains(e.target))) closeItemMenu(); };
+  const key = (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); closeItemMenu(); anchor?.focus(); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); e.stopPropagation();
+      const items = $$(".im-item", el), i = items.indexOf(document.activeElement);
+      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    }
+  };
+  const gone = () => closeItemMenu();
+  // o clique/botão direito que abriu o menu já passou do mousedown: dá para escutar já
+  document.addEventListener("mousedown", outside, true);
+  document.addEventListener("keydown", key, true); window.addEventListener("resize", gone);
+  $("#list").addEventListener("scroll", gone, { passive: true });
+  S.itemMenu = { id, anchor, el, off() {
+    document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", key, true);
+    window.removeEventListener("resize", gone); $("#list").removeEventListener("scroll", gone);
+  } };
+  if (!at) el.querySelector(".im-item")?.focus({ preventScroll: true });
 }
 
 /* ------------------------------------------------------------ painel de detalhes */
@@ -1063,7 +1235,10 @@ function renderStatus() {
 /* ------------------------------------------------------------ ações */
 async function act(action, id, el) {
   const it = id && S.byId.get(id);
+  if (action !== "menu") closeItemMenu();
   switch (action) {
+    case "menu": return openItemMenu(id, el);
+    case "move": return moveItems([id]);
     case "start": return call("start", [id]);
     case "pause": return call("pause", [id]);
     case "select": S.selected = id; S.drawerKey = ""; return renderDrawer();
@@ -1088,6 +1263,59 @@ async function act(action, id, el) {
 }
 // Pelo Python: assim o Vortex sabe que foi ele quem copiou e não oferece o próprio link de volta.
 async function copy(text) { const ok = await call("copy_text", text); if (!ok) { try { await navigator.clipboard.writeText(text); } catch { /* sem acesso */ } } }
+
+/* "Mover para outra pasta…": o Python pergunta a pasta e move; o Vortex passa a apontar para o lugar novo.
+   Antes, os players soltam o arquivo (no Windows um arquivo aberto não sai do lugar). */
+function releaseMedia(ids) {
+  hideHoverPreview();
+  if (TH && ids.includes(TH.id)) closeTheater();
+  if (S.drawerPlayer && ids.includes(S.selected)) { S.drawerPlayer.destroy(); S.drawerPlayer = null; S.drawerKey = ""; }
+}
+async function moveItems(ids) {
+  const items = ids.map((i) => S.byId.get(i)).filter(Boolean); if (!items.length) return;
+  releaseMedia(items.map((i) => i.id));
+  const r = await call("move_items", items.map((i) => i.id));
+  if (!r || r.cancelled || !r.moved) renderDrawer();   // nada mudou de lugar: o player volta como estava
+  if (!r || r.cancelled) return;
+  const where = shortPath(r.folder);
+  const parts = [];
+  if (r.moved) parts.push(r.moved === 1 ? "1 arquivo movido" : `${r.moved} arquivos movidos`);
+  if (r.retarget) parts.push(r.retarget === 1 ? "1 download vai terminar lá" : `${r.retarget} downloads vão terminar lá`);
+  if (r.failed && r.failed.length) {
+    toast({ kind: "err", title: r.failed.length === 1 ? "Um arquivo não foi movido" : `${r.failed.length} arquivos não foram movidos`,
+      text: r.failed.slice(0, 2).map((f) => `${f.name} — ${f.error}`).join(" · ") + (parts.length ? ` (${parts.join(", ")} para ${where})` : "") });
+  } else if (parts.length) toast({ title: parts.join(" · "), text: `Agora em ${where}`, actions: r.moved ? [{ label: "Mostrar na pasta", fn: () => call("open_folder", items[0].id) }] : [] });
+  soon();
+}
+const shortPath = (p) => { const s = String(p || ""); return s.length > 54 ? `…${s.slice(-52)}` : s; };
+/* Pasta de downloads trocada: pergunta se os arquivos da lista que estão na pasta antiga vão junto.
+   Devolve "move", "keep" ou null (cancelou). */
+async function askMoveRoot(old, nw) {
+  const plan = await call("download_dir_plan", old, nw);
+  if (!plan || !plan.count) return "keep";
+  return new Promise((resolve) => {
+    const n = plan.count;
+    const m = modal(`<div class="modal-head"><h2>Levar os arquivos já baixados?</h2></div>
+      <div class="modal-body"><div><b>${n === 1 ? "1 download da lista" : `${n} downloads da lista`}</b>${plan.size ? ` (${fmtSize(plan.size)})` : ""} ${n === 1 ? "está" : "estão"} na pasta antiga
+        <span class="mono path-chip">${esc(shortPath(old))}</span>.</div>
+        <div style="margin-top:10px">Movendo para <span class="mono path-chip">${esc(shortPath(nw))}</span>, ${n === 1 ? "ele continua" : "eles continuam"} funcionando no Vortex (prévia, abrir, mostrar na pasta). As subpastas são mantidas; arquivos que não estão na lista ficam onde estão.</div></div>
+      <div class="modal-foot"><button class="btn ghost" data-x="cancel">Cancelar</button><span class="grow"></span>
+        <button class="btn" data-x="keep">Não mover</button><button class="btn primary" data-x="move">Mover ${n === 1 ? "o arquivo" : `${n} arquivos`}</button></div>`,
+    { onClose: () => resolve(m.answer || null) });
+    m.el.querySelector('[data-x="move"]')?.focus();
+    m.el.addEventListener("click", (e) => { const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return; m.answer = x === "cancel" ? null : x; m.close(); });
+  });
+}
+async function moveRoot(old, nw) {
+  releaseMedia(S.items.map((i) => i.id));
+  const t = toast({ title: "Movendo os arquivos…", text: `Para ${shortPath(nw)}`, timeout: 0 });
+  const r = await call("download_dir_move", old, nw);
+  t.close();
+  const failed = (r && r.failed) || [];
+  if (failed.length) toast({ kind: "err", title: `${failed.length} ${failed.length === 1 ? "arquivo ficou" : "arquivos ficaram"} na pasta antiga`, text: failed.slice(0, 2).map((f) => `${f.name} — ${f.error}`).join(" · ") });
+  else toast({ title: r && r.moved ? `${r.moved === 1 ? "1 arquivo movido" : `${r.moved} arquivos movidos`}` : "Nada para mover", text: `Pasta de downloads: ${shortPath(nw)}` });
+  renderDrawer(); soon();
+}
 
 /* "Limpar concluídos": pede confirmação (os arquivos baixados ficam no computador). */
 function confirmClearDone() {
@@ -1202,6 +1430,7 @@ function toast({ kind = "ok", title, text = "", actions = [], timeout }) {
   placeToasts();
   box.append(t); while (box.children.length > 3) box.firstElementChild.remove();
   if (timeout) arm(timeout);
+  return { close };   // timeout: 0 = fica até fechar (ex.: "Movendo os arquivos…")
 }
 
 /* ------------------------------------------------------------ eventos do Python */
@@ -1713,7 +1942,15 @@ async function openSettings(tab = "geral") {
       }).filter((p) => p.match);
       const newCats = {}; $$("#cats .gt-row", m.el).forEach((r) => { const n = $('[data-cf="name"]', r).value.trim(); if (n) newCats[n] = $('[data-cf="exts"]', r).value.split(",").map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean); });
       v.categories = newCats;
+      // pasta de downloads trocada: os arquivos da lista que estão na antiga podem ir junto
+      const oldDir = s.download_dir || "", newDir = String(v.download_dir || "").trim();
+      let moveTo = "keep";
+      if (newDir && oldDir && newDir.replace(/[\\/]+$/, "").toLowerCase() !== oldDir.replace(/[\\/]+$/, "").toLowerCase()) {
+        moveTo = await askMoveRoot(oldDir, newDir);
+        if (!moveTo) return;   // cancelou: as configurações continuam abertas
+      }
       const ok = await call("settings_save", v); if (!ok) return;
+      if (moveTo === "move") moveRoot(oldDir, newDir);
       S.settings = (await call("settings_get")) || S.settings; S.info = (await call("info")) || S.info;
       applyLook(); placeToasts(); S.navKey = ""; renderNav();
       m.close(); toast({ title: "Configurações salvas" });
@@ -1832,7 +2069,13 @@ function openSetup() {
   m.el.addEventListener("click", async (e) => {
     const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
     if (x === "skip" || x === "done") return m.close();
-    if (x === "dir") { const f = await call("pick_folder"); if (f) { await call("settings_save", { download_dir: f }); S.folder = f; draw(); } }
+    if (x === "dir") {
+      const f = await call("pick_folder"); if (!f) return;
+      const old = S.settings.download_dir || S.folder || "";
+      const how = old ? await askMoveRoot(old, f) : "keep"; if (!how) return;
+      await call("settings_save", { download_dir: f }); S.settings.download_dir = f; S.folder = f; draw();
+      if (how === "move") moveRoot(old, f);
+    }
     if (x === "ext") { m.close(); return openBrowsers(); }
   });
   draw();
@@ -1890,6 +2133,11 @@ function bindStatic() {
     if (S.multi.size) { S.multi.clear(); document.body.classList.remove("picking"); renderSelBar(); }
     S.selected = id; S.anchor = id; S.drawerKey = ""; renderList(); renderDrawer(); row.focus();
   });
+  // botão direito em qualquer parte da linha (ou do quadro): o mesmo menu do ⋯
+  $("#list").addEventListener("contextmenu", (e) => {
+    const row = e.target.closest(".row"); if (!row || !row.dataset.id) return;
+    e.preventDefault(); openItemMenu(row.dataset.id, null, { x: e.clientX, y: e.clientY });
+  });
   $("#list").addEventListener("dblclick", (e) => {
     const row = e.target.closest(".row"); if (!row) return; const it = S.byId.get(row.dataset.id); if (!it) return;
     if (it.status === "completed") call("open_file", it.id); else if (it.status === "downloading") call("pause", [it.id]); else call("start", [it.id]);
@@ -1917,6 +2165,10 @@ function bindStatic() {
     if (S.modal || typing) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); return pickAll(true); }
     if (e.key === "Delete" && S.multi.size) return confirmRemove([...S.multi]);
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && S.selected && S.rows.get(S.selected)) {
+      e.preventDefault(); const r = S.rows.get(S.selected).getBoundingClientRect();
+      return openItemMenu(S.selected, null, { x: r.left + 48, y: r.top + r.height / 2 });
+    }
     const vis = visibleItems(); const i = vis.findIndex((x) => x.id === S.selected);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (n) { S.selected = n.id; renderList(); renderDrawer(); S.rows.get(n.id)?.scrollIntoView({ block: "nearest" }); } }
     const it = S.selected && S.byId.get(S.selected); if (!it) return;

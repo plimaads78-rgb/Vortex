@@ -46,7 +46,7 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.5.4", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.6.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },
@@ -100,6 +100,23 @@
     refresh_link: () => ok("https://exemplo.com"), retry_as: () => ok(true), open_file: () => ok(true), open_folder: () => ok(true), open_url: () => ok(true), open_downloads: () => ok(true),
     toggle_limit: () => { settings.speed_limit_enabled = !settings.speed_limit_enabled; return ok(true); },
     pick_folder: () => ok("E:\\Filmes"), pick_file: () => ok(""), pair_answer: () => { push("paired", {}); return ok(true); },
+    // mover: a pasta escolhida no teste vem de window.__movePick ("" = cancelou)
+    move_items: (ids) => {
+      const folder = window.__movePick ?? "E:\\Filmes"; if (!folder) return ok({ ok: false, cancelled: true });
+      let moved = 0, retarget = 0;
+      for (const it of items.filter((i) => ids.includes(i.id))) {
+        if (it.status !== "completed") { retarget++; continue; }
+        const name = (it.path || it.name).split(/[\\/]/).pop(); it.path = `${folder}\\${name}`; moved++;
+      }
+      window.__moveCalls = (window.__moveCalls || []).concat([{ ids, folder }]);
+      return ok({ ok: true, moved, retarget, failed: [], folder });
+    },
+    download_dir_plan: (old, nw) => ok({ count: items.filter((i) => i.status === "completed" && (i.path || "").startsWith(old)).length, size: 7.2e6 }),
+    download_dir_move: (old, nw) => {
+      let moved = 0; for (const i of items) if (i.status === "completed" && (i.path || "").startsWith(old)) { i.path = nw + i.path.slice(old.length); moved++; }
+      window.__rootMoves = (window.__rootMoves || []).concat([{ old, nw }]);
+      return ok({ ok: true, moved, failed: [], folder: nw });
+    },
     extension_setup: () => ok({ browser: "Chrome", path: "C:\\Program Files\\Vortex\\extension" }), engine_check: () => ok({ active: "2026.11.23" }),
     set_focus: () => ok(true), first_run_done: () => ok(true), copy_text: () => ok(true),
     _push: push,

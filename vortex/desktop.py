@@ -131,6 +131,43 @@ class Api:
         res = self._app.main.create_file_dialog(webview.FOLDER_DIALOG)
         return res[0] if res else ""
 
+    def _ask_folder(self, start: str = "") -> str:
+        import webview
+        start = start if start and Path(start).is_dir() else ""
+        try:
+            res = self._app.main.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
+        except TypeError:   # versões do pywebview sem "directory"
+            res = self._app.main.create_file_dialog(webview.FOLDER_DIALOG)
+        if not res:
+            return ""
+        return res[0] if isinstance(res, (list, tuple)) else str(res)
+
+    def move_items(self, ids):
+        """"Mover para outra pasta…": pergunta a pasta (abre na pasta atual do primeiro) e move."""
+        items = [i for i in (self._m.get(x) for x in (ids or [])) if i]
+        if not items:
+            return {"ok": False, "cancelled": True}
+        first = items[0]
+        start = str(Path(first.save_path).parent) if first.save_path else first.save_dir or str(self._s.get("download_dir"))
+        folder = self._ask_folder(start)
+        if not folder:
+            return {"ok": False, "cancelled": True}
+        return {"ok": True, **self._m.move_items([i.id for i in items], folder)}
+
+    def download_dir_plan(self, old, new):
+        """Quantos downloads da lista estão na pasta antiga (para perguntar se vão junto para a nova)."""
+        items = self._m.root_items(str(old or ""), str(new or ""))
+        size = 0
+        for i in items:
+            try:
+                size += Path(i.save_path).stat().st_size
+            except OSError:
+                pass
+        return {"count": len(items), "size": size}
+
+    def download_dir_move(self, old, new):
+        return {"ok": True, **self._m.move_root(str(old or ""), str(new or ""))}
+
     def pick_file(self):
         import webview
         res = self._app.main.create_file_dialog(webview.OPEN_DIALOG, file_types=("Cookies (*.txt)", "Todos (*.*)"))
@@ -653,6 +690,43 @@ class DesktopApp:
         y = area[1] + margin if corner in ("tr", "tl") else area[3] - h - margin - stack
         return x, y
 
+    def _uitest_move(self) -> str:
+        import shutil
+        import tempfile
+        from .models import DownloadItem
+        m = self.service.manager
+        base = Path(tempfile.mkdtemp(prefix="vortex-mover-"))
+        item = None
+        try:
+            src = base / "Antiga" / "Instagram" / "Vídeos" / "teste-mover.mp4"
+            src.parent.mkdir(parents=True)
+            src.write_bytes(b"vortex")
+            src.with_name("teste-mover.txt").write_text("legenda", encoding="utf-8")
+            item = DownloadItem(id="uitest-mover", url="http://127.0.0.1:9/teste-mover.mp4", filename=src.name,
+                                status="completed", save_path=str(src), total=6, downloaded=6)
+            with m.lock:
+                m.items.append(item)
+            r1 = m.move_items([item.id], str(base / "Antiga" / "Escolhida"))
+            p1 = Path(item.save_path)
+            if r1["moved"] != 1 or p1 != base / "Antiga" / "Escolhida" / src.name or not p1.is_file() or src.exists():
+                return f"mover: {r1} {item.save_path}"
+            if not (p1.parent / "teste-mover.txt").is_file():
+                return "mover: legenda ficou para trás"
+            r2 = m.move_root(str(base / "Antiga").upper(), str(base / "Nova"))   # maiúsculas diferentes: mesma pasta
+            p2 = Path(item.save_path)
+            if r2["moved"] != 1 or p2 != base / "Nova" / "Escolhida" / src.name or not p2.is_file():
+                return f"pasta: {r2} {item.save_path}"
+            if (base / "Antiga" / "Escolhida").exists() or not (p2.parent / "teste-mover.txt").is_file():
+                return "pasta: subpasta vazia ficou ou a legenda não foi junto"
+            return "ok"
+        except Exception as e:  # noqa: BLE001
+            return f"{type(e).__name__}: {e}"
+        finally:
+            if item is not None:
+                with m.lock:
+                    m.items = [i for i in m.items if i.id != item.id]
+            shutil.rmtree(base, ignore_errors=True)
+
     def _uitest(self):
         """Teste automático no Windows: confere a ponte interface <-> Python e grava um JSON no TEMP."""
         import json
@@ -707,6 +781,9 @@ class DesktopApp:
             self.service.clipboard_changed("http://127.0.0.1:9/imagem-teste.jpg")
             report["checks"]["copied_image_added"] = any(i.url == "http://127.0.0.1:9/imagem-teste.jpg" for i in self.service.manager.items)
             report["checks"]["update_check"] = self.service.updater.check(manual=False)
+            # 1.6.0: mover arquivo já baixado e trocar a pasta de downloads (caminhos do Windows, sem diferenciar
+            # maiúsculas): o item passa a apontar para o lugar novo e as subpastas são mantidas
+            report["checks"]["move_files"] = self._uitest_move()
             # pedido de conexão de uma extensão: a janela tem de vir para a frente sem congelar
             answers = []
             self.service.request_pair("chrome-extension://teste-ci", "Navegador de teste", answers.append)
@@ -732,7 +809,8 @@ class DesktopApp:
                             and report["checks"]["toast_action"] == "Baixar" and report["checks"]["clipboard_offers"] == 2
                             and report["checks"]["copied_image_added"]
                             and report["checks"]["responds_after_pair"] and report["checks"]["pair_modals"] == 1
-                            and report["checks"]["pair_answers"] == [False, False] and report["checks"]["responds_end"])
+                            and report["checks"]["pair_answers"] == [False, False] and report["checks"]["responds_end"]
+                            and report["checks"]["move_files"] == "ok")
             open(os.path.join(tempfile.gettempdir(), "vortex-uitest-ready"), "w").close()
             time.sleep(10)  # tempo para a captura de tela do teste
         except Exception as e:  # noqa: BLE001

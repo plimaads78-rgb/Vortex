@@ -76,6 +76,10 @@ def _looks_like_page_only(url: str) -> bool:
     return "youtube.googleapis.com/embed" in low or low.rstrip("/").endswith(("blogger.com", "about:blank"))
 
 
+# palavras do Instagram que aparecem no lugar do código do post e não são posts (/reels/audio/ID/, /p/explore/...)
+_IG_WORDS = r"(?:audio|audios|explore|tagged|saved|stories|highlights|reels?|p|tv|accounts|direct)"
+_IG_NOT_POST = re.compile(r"https?://(?:www\.)?instagram\.com/(?:[^/?#]+/)?(?:p|reels?|tv)/" + _IG_WORDS + r"(?:[/?#]|$)", re.I)
+
 class VortexService:
     def __init__(self, settings, manager):
         self.settings = settings
@@ -244,7 +248,8 @@ class VortexService:
         attempts: list[str] = []
 
         def want(u):
-            if u and u not in attempts:
+            # /reels/audio/ID/ e afins não são posts (a extensão antiga mandava "reel/audio" como se fosse um)
+            if u and u not in attempts and not _IG_NOT_POST.match(u):
                 attempts.append(u)
         for c in cands:
             if c.get("type") == "post" and is_supported(c["url"]):
@@ -296,7 +301,7 @@ class VortexService:
                 "Nenhum vídeo foi encontrado nesta página."}
 
     _YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
-    _IG_POST = re.compile(r"https://www\.instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]{1,64}/")
+    _IG_POST = re.compile(r"https://www\.instagram\.com/(?:p|reel|tv)/(?!" + _IG_WORDS + r"/)[A-Za-z0-9_-]{1,64}/", re.I)
 
     def quick_probe(self, data: dict) -> dict | None:
         """Painel na hora, com os dados que a extensão leu na própria página: YouTube (dados do player) e Instagram

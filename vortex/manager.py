@@ -26,6 +26,27 @@ log = get_logger("fila")
 WAITING = ("queued", "scheduled")
 
 
+
+def _rel(path, root) -> str | None:
+    """Caminho de path relativo a root: "" quando é a própria root, None quando está fora (sem diferenciar
+    maiúsculas/minúsculas no Windows). Mantém a grafia original das subpastas."""
+    try:
+        p, r = os.path.abspath(str(path)), os.path.abspath(str(root)).rstrip("\\/")
+    except (OSError, ValueError, TypeError):
+        return None
+    if not r or not str(path) or not str(root):
+        return None
+    np_, nr = os.path.normcase(p), os.path.normcase(r)
+    if np_ == nr:
+        return ""
+    if np_.startswith(nr + os.sep):
+        return p[len(r) + 1:]
+    return None
+
+
+def _same_dir(a, b) -> bool:
+    return _rel(a, b) == ""
+
 class DownloadManager:
     def __init__(self, settings, store: Path | None = None):
         self.settings = settings
@@ -302,6 +323,109 @@ class DownloadManager:
                 except OSError:
                     pass
         self.mark_dirty()
+
+    # ------------------------------------------------------------ mover arquivos já baixados
+    def move_items(self, ids, folder: str) -> dict:
+        """"Mover para outra pasta": o arquivo concluído vai para a pasta escolhida (com a legenda .txt do post) e o
+        Vortex passa a apontar para o lugar novo (abrir, prévia, mostrar na pasta continuam funcionando). Downloads que
+        ainda não terminaram só mudam de destino."""
+        dest_dir = Path(folder)
+        with self.lock:
+            targets = self._resolve(ids)
+        moved, retarget, failed = 0, 0, []
+        for item in targets:
+            if item.status != "completed":
+                item.save_dir = str(dest_dir)
+                retarget += 1
+                continue
+            err = self._move_file(item, dest_dir)
+            if err:
+                failed.append({"id": item.id, "name": item.display_name, "error": err})
+            else:
+                moved += 1
+        self.mark_dirty()
+        return {"moved": moved, "retarget": retarget, "failed": failed, "folder": str(dest_dir)}
+
+    def root_items(self, old: str, new: str) -> list:
+        """Downloads concluídos da lista cujo arquivo está dentro da pasta antiga (e não já dentro da nova)."""
+        out = []
+        with self.lock:
+            items = list(self.items)
+        for item in items:
+            if item.status != "completed" or not item.save_path or _rel(item.save_path, new) is not None:
+                continue
+            if _rel(item.save_path, old) is not None and Path(item.save_path).is_file():
+                out.append(item)
+        return out
+
+    def move_root(self, old: str, new: str) -> dict:
+        """Pasta de downloads trocada: leva os arquivos da lista que estão na pasta antiga para a nova, com as mesmas
+        subpastas (Instagram\\Vídeos, Vídeos\\MP4…). Destinos escolhidos dentro da pasta antiga acompanham. Arquivos que
+        não estão na lista ficam onde estão; subpastas que ficarem vazias saem."""
+        moved, failed, emptied = 0, [], set()
+        if not old or not new or _same_dir(old, new):
+            return {"moved": 0, "failed": [], "folder": new}
+        for item in self.root_items(old, new):
+            src = Path(item.save_path)
+            rel = _rel(src.parent, old)
+            err = self._move_file(item, Path(new) / rel if rel else Path(new))
+            if err:
+                failed.append({"id": item.id, "name": item.display_name, "error": err})
+            else:
+                moved += 1
+                emptied.add(src.parent)
+        with self.lock:
+            for item in self.items:   # downloads por terminar com destino escolhido dentro da pasta antiga
+                if item.status == "completed" or not item.save_dir or _rel(item.save_dir, new) is not None:
+                    continue
+                rel = _rel(item.save_dir, old)
+                if rel is not None:
+                    item.save_dir = str(Path(new) / rel if rel else Path(new))
+        for d in sorted(emptied, key=lambda p: len(str(p)), reverse=True):
+            while _rel(d, old):   # nunca a própria pasta antiga, só as subpastas que ficaram vazias
+                try:
+                    d.rmdir()
+                except OSError:
+                    break
+                d = d.parent
+        self.mark_dirty()
+        return {"moved": moved, "failed": failed, "folder": new}
+
+    def _move_file(self, item: DownloadItem, dest_dir: Path) -> str:
+        """Move o arquivo de um download concluído; devolve o erro (texto) ou "" quando deu certo."""
+        src = Path(item.save_path or "")
+        if not item.save_path or not src.is_file():
+            return "o arquivo não está mais no lugar"
+        if _same_dir(src.parent, dest_dir):
+            return ""
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = unique_path(dest_dir / src.name)
+            for attempt in range(4):   # o player do Vortex pode estar soltando o arquivo
+                try:
+                    shutil.move(str(src), str(dest))
+                    break
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(0.4)
+        except OSError as e:
+            log.warning("não foi possível mover %s: %s", src, e)
+            return "o arquivo está aberto em outro programa" if isinstance(e, PermissionError) else (e.strerror or str(e))
+        stem = naming.caption_file_stem(src.stem)
+        with self.lock:
+            item.save_path, item.filename, item.save_dir = str(dest), dest.name, str(dest_dir)
+            # a legenda do post vai junto; fica uma cópia se ainda servir a outra mídia do mesmo post na pasta antiga
+            shared = any(o is not item and o.save_path and _same_dir(Path(o.save_path).parent, src.parent)
+                         and naming.caption_file_stem(Path(o.save_path).stem) == stem for o in self.items)
+        cap = src.with_name(stem + ".txt")
+        cap_dest = dest_dir / (naming.caption_file_stem(dest.stem) + ".txt")
+        try:
+            if cap.is_file() and not cap_dest.exists():
+                (shutil.copy2 if shared else shutil.move)(str(cap), str(cap_dest))
+        except OSError:
+            log.warning("legenda de %s não foi movida", src.name)
+        return ""
 
     def clear_completed(self):
         with self.lock:

@@ -1,5 +1,33 @@
 # Registro de mudanças
 
+## 1.6.0 — 09/12/2026
+
+**Botão sobre os vídeos (Instagram)**
+- No visualizador de reels, o botão às vezes mandava o link do áudio do reel ("reel/audio") no lugar do post: o
+  download falhava ou vinha só o áudio. O reel aberto agora é identificado pelo endereço da página, e links de áudio,
+  perfil e afins nunca são tratados como post.
+- Fim dos botões "fantasmas" fora do vídeo: mídias vizinhas já carregadas, cortadas pelo visualizador, transparentes ou
+  atrás da janela aberta (a grade do Explorar atrás do reel) não ganham mais botão. O botão fica dentro da parte visível
+  da mídia.
+- O botão "Baixar" do painel de qualidades não encolhe mais quando a análise completa acrescenta qualidades: o painel
+  rola e o botão fica sempre à vista.
+
+**Lista de downloads**
+- Colunas escolhidas em Exibição (Qualidade, Início, Fim…) que não cabem na largura da janela aparecem abaixo do nome
+  de cada download, com rótulo, em vez de sumirem.
+- O botão ⋯ no fim da linha abre um menu de opções (abrir, mostrar na pasta, mover, copiar link, baixar de novo,
+  detalhes, excluir). O mesmo menu abre com o botão direito em qualquer parte da linha. O clique comum na linha abre
+  os detalhes.
+- Mover para outra pasta: leva o arquivo já baixado (com a legenda do post, se houver) e o Vortex continua abrindo,
+  mostrando a prévia e a pasta do lugar novo. Funciona também para vários selecionados; em downloads que ainda não
+  terminaram, muda o destino.
+- Ao trocar a pasta de downloads nas configurações, o Vortex pergunta se leva junto os arquivos da lista que estão na
+  pasta antiga (mantendo as subpastas), para que continuem funcionando.
+
+**Visual**
+- Marcador da aba ativa na barra lateral em vermelho neon (#f0303d), com brilho em movimento e linhas de frequência de
+  rádio desenhadas só no espaço livre ao lado do nome (o texto continua limpo).
+
 ## 1.5.4 — 09/12/2026
 
 **Stories abertos pela barra do feed**

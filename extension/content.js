@@ -77,12 +77,87 @@
     life.signal.addEventListener("abort", () => obs.disconnect());
   }
 
+  /* ---------------------------------------------------------- o que aparece de verdade na tela
+     Visualizadores de reels e carrosséis deixam as mídias vizinhas já carregadas fora da área visível (cortadas pelo
+     bloco que as contém), transparentes, ou atrás da janela aberta (a grade do Explorar atrás do reel). O botão só vale
+     para a parte que a pessoa enxerga. */
+  const opacityOf = (s) => { const n = parseFloat(s.opacity); return Number.isFinite(n) ? n : 1; };
+  const alphaOf = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c || ""); if (!m) return 0; const p = m[1].split(/[\s,/]+/).filter(Boolean); return p.length > 3 ? Math.max(0, Math.min(1, parseFloat(p[3]) || 0)) : 1; };
+  const makesBlock = (s) => s.transform !== "none" || s.perspective !== "none" || s.filter !== "none"
+    || /paint|layout|strict|content/.test(s.contain || "") || /transform|perspective|filter/.test(s.willChange || "");
+  const upOf = (el) => el.parentElement || (el.parentNode && el.parentNode.host) || null;   // atravessa shadow DOM
+  // retângulo visível (janela ∩ blocos que cortam o conteúdo), ou null se não aparece
+  function visibleBox(el) {
+    if (!el || !el.isConnected) return null;
+    const r = el.getBoundingClientRect();
+    let L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, innerWidth), B = Math.min(r.bottom, innerHeight);
+    if (R - L < 8 || B - T < 8) return null;
+    const own = getComputedStyle(el);
+    if (own.visibility === "hidden" || own.visibility === "collapse" || own.display === "none") return null;
+    // a própria <img> transparente vale: o X mostra a foto num fundo ao lado e deixa a <img> invisível por cima
+    let op = el.tagName === "IMG" ? 1 : opacityOf(own), pos = own.position;
+    if (el === document.fullscreenElement || topLayer(el)) return { left: L, top: T, right: R, bottom: B, width: R - L, height: B - T };
+    for (let a = upOf(el), n = 0; a && a !== document.body && a !== document.documentElement && n < 80; a = upOf(a), n++) {
+      const s = getComputedStyle(a);
+      op *= opacityOf(s);
+      if (op < 0.05) return null;
+      // um bloco "fixed"/"absolute" escapa do corte dos ancestrais que não o contêm
+      const holds = pos === "fixed" ? makesBlock(s) : pos === "absolute" ? s.position !== "static" || makesBlock(s) : true;
+      if (!holds) continue;
+      if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+        const ar = a.getBoundingClientRect();
+        if (s.overflowX !== "visible") { L = Math.max(L, ar.left); R = Math.min(R, ar.right); }
+        if (s.overflowY !== "visible") { T = Math.max(T, ar.top); B = Math.min(B, ar.bottom); }
+        if (R - L < 8 || B - T < 8) return null;
+      }
+      // tela cheia, <dialog> modal e popover ficam na camada de cima: os ancestrais deles não cortam nada
+      if (a === document.fullscreenElement || topLayer(a)) break;
+      pos = s.position;
+    }
+    return { left: L, top: T, right: R, bottom: B, width: R - L, height: B - T };
+  }
+  function topLayer(el) { try { return el.matches(":modal") || el.matches(":popover-open"); } catch { return false; } }
+  const stackAt = (x, y) => { try { return document.elementsFromPoint(x, y).filter((el) => el.tagName !== "VORTEX-OVERLAY"); } catch { return []; } };
+  /* Algo grande e opaco por cima da mídia nesse ponto: o fundo de uma janela do site (modal), com a página atrás.
+     Camadas do próprio post/player (botões, legendas, gradientes, a camada que recebe os cliques) não contam. */
+  function coveredAt(media, stack) {
+    const mr = media.getBoundingClientRect(), ma = Math.max(1, mr.width * mr.height);
+    for (const el of stack) {
+      if (el === media || el.contains(media)) return false;    // chegou na mídia (ou no bloco dela) sem nada opaco antes
+      if (media.contains(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height < ma * 1.3) continue;
+      // sobe até o ancestral comum; "lifted" = a camada (ou um bloco dela) está posicionada por cima do fluxo da página
+      let lifted = /fixed|absolute|sticky/.test(getComputedStyle(el).position), c = upOf(el);
+      while (c && !c.contains(media)) { if (!lifted && /fixed|absolute|sticky/.test(getComputedStyle(c).position)) lifted = true; c = upOf(c); }
+      if (c) { const cr = c.getBoundingClientRect(); if (cr.width * cr.height <= ma * 2.5) continue; }   // mesmo post/player
+      if (!lifted) continue;                                     // fundo da própria página, não uma janela por cima
+      const s = getComputedStyle(el), o = opacityOf(s);
+      if (alphaOf(s.backgroundColor) * o >= 0.3 || (s.backdropFilter && s.backdropFilter !== "none" && o > 0.3)) return true;
+    }
+    return false;
+  }
+  const areaOf = (b) => (b ? b.width * b.height : 0);
+  // o vídeo principal da tela: o de maior parte visível (e não coberto)
+  function mainVideo() {
+    let best = null, ba = 0;
+    for (const v of document.getElementsByTagName("video")) {
+      const b = visibleBox(v); const a = areaOf(b);
+      if (a <= ba || b.width < 120 || b.height < 80) continue;
+      if (coveredAt(v, stackAt((b.left + b.right) / 2, (b.top + b.bottom) / 2))) continue;
+      best = v; ba = a;
+    }
+    return best;
+  }
+
   /* ---------------------------------------------------------- feeds: o vídeo pertence a um post, não à página */
+  const IG_RESERVED = /^(?:audio|audios|explore|tagged|saved|stories|highlights|reels?|p|tv|accounts|direct|about|legal|locations?|tags?)$/i;
   const FEEDS = [
     { host: /(^|\.)(x|twitter)\.com$/, links: 'a[href*="/status/"]', page: /^\/[^/]+\/status\/\d+/,
       clean: (h) => { const m = /^(https?:\/\/[^/]+\/[^/]+\/status\/\d+)/.exec(h); return m ? m[1] : ""; } },
-    { host: /(^|\.)instagram\.com$/, links: 'a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]', page: /^\/(?:[^/]+\/)?(p|reels?|tv)\/[\w-]+/,
-      clean: (h) => { const m = /instagram\.com\/(?:[^/]+\/)?(p|reels?|tv)\/([\w-]+)/.exec(h); return m ? `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/` : ""; } },
+    // /reels/audio/ID/ (página do áudio do reel) e afins não são posts: o "código" seria a palavra "audio"
+    { host: /(^|\.)instagram\.com$/, links: 'a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]', page: /^\/(?:[^/]+\/)?(p|reels?|tv)\/[\w-]+/, here: true,
+      clean: (h) => { const m = /instagram\.com\/(?:[^/]+\/)?(p|reels?|tv)\/([\w-]+)/.exec(h); return m && !IG_RESERVED.test(m[2]) ? `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/` : ""; } },
     { host: /(^|\.)tiktok\.com$/, links: 'a[href*="/video/"]', page: /^\/@[^/]+\/video\/\d+/,
       clean: (h) => { const m = /^(https?:\/\/[^/]+\/@[^/]+\/video\/\d+)/.exec(h); return m ? m[1] : ""; } },
     { host: /(^|\.)facebook\.com$/, links: 'a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch/?v="], a[href*="/watch?v="]', page: /^\/(reel\/\d+|watch|[^/]+\/videos\/\d+)/,
@@ -105,6 +180,12 @@
   function postOf(media) {
     if (!FEED || !media) return { url: "", box: null };
     const abs = (h) => { try { return new URL(h, location.origin).href; } catch { return ""; } };
+    const pm = FEED.page.exec(location.pathname);
+    const here = pm ? FEED.clean(location.origin + pm[0]) : "";
+    const viewer = (m) => m.closest?.('article, [role="dialog"], shreddit-post, [data-test-id="closeup-body"]') || null;
+    // visualizador de reels/post (o endereço acompanha o que está na tela): o vídeo principal é o do endereço.
+    // Os links dentro do reel (áudio, perfil) e os dos vizinhos já carregados não servem para identificá-lo.
+    if (FEED.here && here && media.tagName === "VIDEO" && mainVideo() === media) return { url: here, box: viewer(media) };
     let el = media;
     for (let depth = 0; el && el !== document.body && depth < 30; depth++, el = el.parentElement) {
       if (FEED.attr) { const p = el.getAttribute?.(FEED.attr); if (p) { const u = FEED.clean(abs(p)); if (u) return { url: u, box: el }; } }
@@ -120,11 +201,11 @@
         break;
       }
     }
-    const m = FEED.page.exec(location.pathname);   // página do próprio post ou visualizador de mídia
-    if (!m) return { url: "", box: null };
-    const url = FEED.clean(location.origin + m[0]);
-    const box = media.closest?.('article, [role="dialog"], shreddit-post, [data-test-id="closeup-body"]') || null;
-    return { url, box };
+    // página do próprio post ou visualizador de mídia. No Instagram, só para a mídia principal: um vizinho sem link
+    // próprio ficaria com o endereço do reel aberto (baixaria o vídeo errado)
+    if (!here) return { url: "", box: null };
+    if (FEED.here && media.tagName === "VIDEO" && mainVideo() !== media) return { url: "", box: null };
+    return { url: here, box: viewer(media) };
   }
   const postUrlFor = (media) => postOf(media).url;
   /* ---------------------------------------------------------- redes sociais: imagens, carrosséis e stories
@@ -785,9 +866,12 @@
       .menu .pos.bl::after { left: 1px; bottom: 1px; } .menu .pos.br::after { right: 1px; bottom: 1px; }
       .menu { min-width: 250px; }
       .menu .note { padding: 8px 10px; color: #ffd28a; font: 600 11.5px "Segoe UI", system-ui, sans-serif; line-height: 1.45; }
-      .panel { position: fixed; display: none; width: 330px; max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; padding: 16px; border-radius: 18px;
+      .panel { position: fixed; display: none; width: 330px; max-height: min(640px, calc(100vh - 24px)); overflow-y: auto; padding: 16px; border-radius: 18px;
         background: rgba(16,16,20,.86); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
         box-shadow: 0 24px 60px rgba(0,0,0,.55); color: #ededf0; font-size: 13px; pointer-events: auto; flex-direction: column; gap: 12px; }
+      /* nada encolhe quando a lista cresce (a análise completa acrescenta qualidades): o painel rola e o botão fica sempre à vista */
+      .panel > * { flex-shrink: 0; }
+      .panel > .go { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -14px 16px -4px rgba(16,16,20,.92), 0 16px 0 2px rgba(16,16,20,.97); }
       .head { display: flex; gap: 10px; align-items: flex-start; }
       .head .t { flex: 1; min-width: 0; }
       .head b { display: block; font-size: 13.5px; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -879,16 +963,18 @@
       if (!imagesOn() || x < 0) return null;
       let els = [];
       try { els = document.elementsFromPoint(x, y); } catch { return null; }
+      const stack = els.filter((el) => el !== hostEl);
       const ok = (img) => {
         if (!(img instanceof HTMLImageElement) || hiddenVideos.has(img)) return false;
         const r = img.getBoundingClientRect();
         if (!(r.width >= MIN_IMG && r.height >= MIN_IMG && inside(r, x, y)) || /emoji|rsrc\.php/i.test(img.currentSrc || img.src || "")) return false;
         if (!img.complete || !img.naturalWidth) return false;                       // ainda carregando (tela entre stories)
-        // stories: só o story aberto (as prévias dos perfis ao lado são miniaturas de outros stories)
-        if (!igStoryRef()) return true;
-        if (r.height < innerHeight * 0.45) return false;
-        const cs = getComputedStyle(img);
-        return cs.visibility !== "hidden" && Number(cs.opacity || 1) > 0.05;
+        // só a parte que aparece: cortada pelo carrossel/visualizador, transparente ou atrás de uma janela = não vale
+        const b = visibleBox(img);
+        if (!b || b.width < 90 || b.height < 90 || !inside(b, x, y) || coveredAt(img, stack)) return false;
+        // stories: só o story aberto (as prévias dos perfis ao lado são miniaturas de outros stories; na troca de
+        // story a imagem que sai fica transparente)
+        return !igStoryRef() || (r.height >= innerHeight * 0.45 && opacityOf(getComputedStyle(img)) > 0.05);
       };
       let img = els.find(ok);
       if (!img) {
@@ -905,8 +991,8 @@
     const onScreen = (t) => {
       if (!t || !t.isConnected) return false;
       if (t.tagName !== "IMG") return visibleVideos().includes(t);
-      const r = t.getBoundingClientRect();
-      return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width >= MIN_IMG;
+      const b = visibleBox(t);
+      return !!b && b.width >= 90 && b.height >= 90;
     };
     function refreshPill() {
       lbl.textContent = labelFor(target);
@@ -930,34 +1016,41 @@
       if (ch.overlay && ch.overlay.newValue === false) { closeAll(); hide(true); hostEl.remove(); }
     });
 
-    const visibleVideos = () => [...document.querySelectorAll("video")].filter((v) => {
+    // vídeos que aparecem de verdade (parte visível razoável, sem os vizinhos cortados/transparentes)
+    const visibleVideos = () => [...document.getElementsByTagName("video")].filter((v) => {
       if (hiddenVideos.has(v)) return false;
       const r = v.getBoundingClientRect();
-      return r.width >= MIN_W && r.height >= MIN_H && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
-        && getComputedStyle(v).visibility !== "hidden";
+      if (r.width < MIN_W || r.height < MIN_H || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return false;
+      const b = visibleBox(v);
+      return !!b && b.width >= 90 && b.height >= 60;
     });
     const inside = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-    function zoneHit(v, x, y) {
-      const r = v.getBoundingClientRect();
-      if (mode !== "hotcorner") return inside(r, x, y);
-      // parte visível do vídeo e a zona do canto escolhido
-      const L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, innerWidth), B = Math.min(r.bottom, innerHeight);
-      const zw = Math.min(R - L, Math.max(170, Math.min(r.width * 0.3, 260)));
-      const zh = Math.min(B - T, Math.max(110, Math.min(r.height * 0.3, 180)));
-      const inX = corner[1] === "l" ? x >= L && x <= L + zw : x <= R && x >= R - zw;
-      const inY = corner[0] === "t" ? y >= T && y <= T + zh : y <= B && y >= B - zh;
-      return inX && inY && inside(r, x, y);
+    function zoneHit(v, x, y, box) {
+      const b = box || visibleBox(v);
+      if (!b) return false;
+      if (mode !== "hotcorner") return inside(b, x, y);
+      // parte visível da mídia e a zona do canto escolhido
+      const zw = Math.min(b.width, Math.max(170, Math.min(b.width * 0.3, 260)));
+      const zh = Math.min(b.height, Math.max(110, Math.min(b.height * 0.3, 180)));
+      const inX = corner[1] === "l" ? x >= b.left && x <= b.left + zw : x <= b.right && x >= b.right - zw;
+      const inY = corner[0] === "t" ? y >= b.top && y <= b.top + zh : y <= b.bottom && y >= b.bottom - zh;
+      return inX && inY;
     }
-    const largest = () => visibleVideos().sort((a, b) => (!a.paused - !b.paused) * -1e9 + (b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight))[0] || null;
+    const uncovered = (v) => { const b = visibleBox(v); return !!b && !coveredAt(v, stackAt((b.left + b.right) / 2, (b.top + b.bottom) / 2)); };
+    const largest = () => visibleVideos().filter(uncovered).sort((a, b) => (!a.paused - !b.paused) * -1e9 + (areaOf(visibleBox(b)) - areaOf(visibleBox(a))))[0] || null;
 
+    let lastBox = null;
     function place() {
       if (!target || !target.isConnected) { if (!panelOpen && !menuOpen) hide(true); return; }
-      const r = target.getBoundingClientRect();
+      // a parte visível da mídia (no carrossel/visualizador, a área cortada não conta)
+      const vb = visibleBox(target) || (panelOpen || menuOpen ? lastBox : null);
+      if (!vb) { hide(true); return; }
+      lastBox = vb;
       const bw = pill.offsetWidth || 130, bh = pill.offsetHeight || 32;
-      const L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, innerWidth), B = Math.min(r.bottom, innerHeight);
+      const L = vb.left, T = vb.top, R = vb.right, B = vb.bottom;
       // embaixo, fica acima da barra de controles do player
       const rawX = corner[1] === "l" ? L + 10 : R - bw - 10;
-      const rawY = corner[0] === "t" ? T + 10 : B - bh - Math.min(58, Math.max(14, r.height * 0.14));
+      const rawY = corner[0] === "t" ? T + 10 : B - bh - Math.min(58, Math.max(14, vb.height * 0.14));
       const x = Math.max(8, Math.min(innerWidth - bw - 8, rawX));
       const y = Math.max(8, Math.min(innerHeight - bh - 8, rawY));
       pill.style.left = `${x}px`; pill.style.top = `${y}px`;
@@ -1001,8 +1094,25 @@
     }, LC);
     function pick(x, y) {
       if ((!allVideos.length && !imagesOn()) || panelOpen || menuOpen) return;
-      const hits = allVideos.length ? visibleVideos().filter((v) => zoneHit(v, x, y)) : [];
-      const v = hits[hits.length - 1] || imageAt(x, y, false);   // o de cima, quando há mídias sobrepostas
+      let v = null;
+      if (allVideos.length) {
+        let stack = null;
+        const hits = [];
+        [...allVideos].forEach((vid, order) => {
+          if (hiddenVideos.has(vid)) return;
+          const r = vid.getBoundingClientRect();
+          if (r.width < MIN_W || r.height < MIN_H || !inside(r, x, y)) return;   // filtro barato antes do resto
+          const b = visibleBox(vid);
+          if (!b || b.width < 90 || b.height < 60 || !zoneHit(vid, x, y, b)) return;
+          stack = stack || stackAt(x, y);
+          if (coveredAt(vid, stack)) return;                                       // atrás da janela aberta no site
+          hits.push({ vid, order, z: stack.indexOf(vid) });
+        });
+        // o de cima: primeiro na pilha do ponto; sem essa informação, o último na página (como antes)
+        hits.sort((p, q) => (p.z < 0 ? 1e6 : p.z) - (q.z < 0 ? 1e6 : q.z) || q.order - p.order);
+        v = hits.length ? hits[0].vid : null;
+      }
+      v = v || imageAt(x, y, false);
       if (v) show(v);
       else if (mode === "always") { if (!target || !visibleVideos().includes(target)) { const l = largest(); l ? show(l) : hide(); } }
       else if (!overUi) hide();

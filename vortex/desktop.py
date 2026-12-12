@@ -103,6 +103,15 @@ class Api:
         return True
 
     # arquivos e pastas
+    def audio_peaks(self, item_id):
+        """Volume do áudio ao longo do tempo, para as barras do player (calculado uma vez e guardado)."""
+        from . import thumbs
+        from .video_engine import find_ffmpeg
+        item = self._m.get(item_id)
+        if not item or item.status != "completed":
+            return {"rate": 20, "v": []}
+        return thumbs.peaks(item, find_ffmpeg(self._s))
+
     def open_file(self, item_id):
         item = self._m.get(item_id)
         if item and item.save_path and Path(item.save_path).exists():
@@ -202,10 +211,9 @@ class Api:
         return True
 
     def theme_apply(self, color):
-        """Cor de tema: grava e repinta bandeja, janela e atalhos (em segundo plano)."""
+        """Cor de tema: só a interface (o ícone do Windows fica o do instalador)."""
         c = theme.clean(color)
         self._s.set("theme_color", c)
-        threading.Thread(target=self._app.apply_theme, args=(c, True), name="theme", daemon=True).start()
         return c
 
     # extensão
@@ -602,29 +610,21 @@ class DesktopApp:
             if not self._hwnd:
                 self._hwnd = hwnd
                 threading.Thread(target=self._watchdog, name="watchdog", daemon=True).start()
-                threading.Thread(target=self.apply_theme, args=(self.service.settings.get("theme_color"),),
-                                 name="theme", daemon=True).start()
+                threading.Thread(target=self._repair_icons, name="icones", daemon=True).start()
         except Exception:  # noqa: BLE001
             pass
 
-    def apply_theme(self, color, shortcuts: bool = False):
-        """Ícone na cor do tema: bandeja e janela sempre; atalhos quando a cor muda (ou ainda apontam para outra)."""
-        c = theme.clean(color)
-        try:
-            ico = theme.icon_file(c)
-        except Exception:  # noqa: BLE001
+    def _repair_icons(self):
+        """1.8.0 trocava o ícone dos atalhos pela cor do tema: volta tudo para o ícone do Vortex (uma vez)."""
+        st = self.service.settings
+        if not st.get("theme_icon_applied") and not theme.legacy_icon_dir().exists():
             return
         try:
-            if self.tray:
-                self.tray.icon = theme.tinted(c)
+            n = theme.repair_shortcuts(Path(sys.executable).parent)
+            log.get_logger("tema").info("atalhos restaurados para o ícone do Vortex: %s", n)
         except Exception:  # noqa: BLE001
             pass
-        winapi.set_window_icon(self._hwnd, str(ico))
-        if shortcuts or self.service.settings.get("theme_icon_applied") != c:
-            if c == theme.DEFAULT and not self.service.settings.get("theme_icon_applied"):
-                return   # cor padrão e atalhos nunca mexidos: ficam com o ícone do instalador
-            theme.update_shortcuts(ico)
-            self.service.settings.set("theme_icon_applied", c)
+        st.set("theme_icon_applied", "")
 
     def _ui_worker(self):
         while True:
@@ -816,13 +816,10 @@ class DesktopApp:
             report["checks"]["hero_canvas"] = js("(() => { const c = document.querySelector('#hero canvas.hbars'); return !!c && c.width > 0; })()")
             js("applyTheme('#2f7bff')")
             report["checks"]["theme_css"] = js("getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()")
-            try:
-                self.apply_theme("#2f7bff")
-                report["checks"]["theme_icon"] = theme.icon_file("#2f7bff").exists()
-            except Exception as e:  # noqa: BLE001
-                report["checks"]["theme_icon"] = f"erro: {e}"
+            # 1.8.1: a cor muda só a interface; o ícone da janela continua o do instalador
+            report["checks"]["theme_saved"] = Api(self).theme_apply("#2f7bff") == "#2f7bff" and self.service.settings.get("theme_color") == "#2f7bff"
             js("applyTheme('#ff0011')")
-            self.apply_theme("#ff0011")
+            self.service.settings.set("theme_color", "#ff0011")
             # pedido de conexão de uma extensão: a janela tem de vir para a frente sem congelar
             answers = []
             self.service.request_pair("chrome-extension://teste-ci", "Navegador de teste", answers.append)
@@ -848,7 +845,7 @@ class DesktopApp:
                             and report["checks"]["toast_action"] == "Baixar" and report["checks"]["clipboard_offers"] == 2
                             and report["checks"]["copied_image_added"]
                             and report["checks"]["hero_canvas"] is True and report["checks"]["theme_css"] == "#2f7bff"
-                            and report["checks"]["theme_icon"] is True
+                            and report["checks"]["theme_saved"] is True
                             and report["checks"]["responds_after_pair"] and report["checks"]["pair_modals"] == 1
                             and report["checks"]["pair_answers"] == [False, False] and report["checks"]["responds_end"]
                             and report["checks"]["move_files"] == "ok")
@@ -869,12 +866,9 @@ class DesktopApp:
         except Exception:  # noqa: BLE001
             return
         try:
-            image = theme.tinted(self.service.settings.get("theme_color"))
-        except Exception:  # noqa: BLE001
-            try:
-                image = Image.open(resource_path("assets/vortex.png"))
-            except OSError:
-                return
+            image = Image.open(resource_path("assets/vortex.png"))
+        except OSError:
+            return
         m = self.service.manager
 
         def new_download(icon=None, item=None):

@@ -728,10 +728,18 @@
   }
   async function xCaptured(id) {
     if (!id) return null;
-    let raw = ""; try { raw = await send({ type: "x-data" }); } catch { raw = ""; }
+    let raw = ""; try { raw = await send({ type: "x-data", ids: [id] }); } catch { raw = ""; }
     let data = null; try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
     const p = data && Array.isArray(data.posts) ? data.posts.find((x) => x && x.id === id) : null;
     return p && Array.isArray(p.media) && p.media.length ? p : null;
+  }
+  // quantas mídias o post tem, pelos links de cada foto/vídeo (o carrossel do X só desenha parte delas)
+  function xMediaCount(art, id) {
+    let n = 0;
+    for (const a of (art || document).querySelectorAll(`a[href*="/status/${id}/photo/"], a[href*="/status/${id}/video/"]`)) {
+      const m = /\/(?:photo|video)\/(\d+)/.exec(a.getAttribute("href") || ""); if (m) n = Math.max(n, +m[1]);
+    }
+    return n;
   }
   /* --- X: fotos ("orig") e vídeos (yt-dlp: status/ID/video/N = mídia N do post) */
   function xPost(box, url) {
@@ -739,15 +747,22 @@
     const art = quote || (box && box.closest ? box.closest("article") : null) || box || document.body;
     // só as mídias do próprio post (as de um post citado dentro dele ficam de fora, e vice-versa)
     const mine = (el) => { const o = el.closest('div[role="link"]'); return !(o && art.contains(o) && o !== art); };
-    let cells = [...art.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"]')].filter(mine);
-    cells = cells.filter((c) => !cells.some((o) => o !== c && o.contains(c)));
     const id = (/status\/(\d+)/.exec(url) || [])[1] || "";
+    let cells = [...art.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"]')].filter(mine);
+    // carrossel e layouts novos: cada mídia fica num link ".../status/ID/photo/N" (ou /video/N), mesmo sem o testid
+    if (id) for (const a of art.querySelectorAll(`a[href*="/status/${id}/photo/"], a[href*="/status/${id}/video/"]`)) {
+      if (mine(a) && !cells.some((c) => c.contains(a) || a.contains(c)) && a.querySelector('img[src*="pbs.twimg.com/"], video')) cells.push(a);
+    }
+    cells = cells.filter((c) => !cells.some((o) => o !== c && o.contains(c)));
+    // na ordem do post (o número da mídia no link), senão na ordem da página
+    const idx = (c) => { const a = c.matches("a") ? c : c.closest("a") || c.querySelector("a"); const m = a && /\/(?:photo|video)\/(\d+)/.exec(a.getAttribute("href") || ""); return m ? +m[1] : 0; };
+    if (cells.every((c) => idx(c))) cells.sort((a, b) => idx(a) - idx(b));
     // GIF ou vídeo ainda sem o player montado: só a miniatura (tweet_video_thumb, ext_tw_video_thumb, amplify_video_thumb)
     const isVid = (c) => !!c.querySelector('video, img[src*="video_thumb/"]') || c.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
     const nVideos = cells.filter(isVid).length;
     const items = [];
     cells.forEach((c, i) => {
-      const n = i + 1;
+      const n = idx(c) || i + 1;
       if (isVid(c)) {
         const v = c.querySelector("video"), pic = c.querySelector('img[src*="video_thumb/"]');
         const poster = (v && v.poster) || (pic && pic.src) || "";
@@ -863,9 +878,17 @@
     }
     if (NET === "x" && url && box) {
       const r = xPost(box, url);
-      // a lista exata do post (fotos, GIFs e vídeos, com o tamanho original) vem do que a própria página do X carregou;
-      // a leitura da tela fica de reserva (um GIF ou vídeo ainda sem player mostra só a miniatura)
-      const data = await xCaptured(r.post.id);
+      // a lista exata do post (fotos, GIFs e vídeos, com o tamanho original), nesta ordem: o que a própria página do X
+      // carregou (inclusive os posts já na tela), o serviço público de embeds do X e, por último, a leitura da tela
+      // (um GIF ainda sem player ou o carrossel mostram só parte das mídias)
+      const art = box.closest ? box.closest("article") || box : box;
+      const want = Math.max(r.items.length, xMediaCount(art, r.post.id));
+      let data = await xCaptured(r.post.id);
+      if (!data || data.media.length < want) {
+        const emb = await send({ type: "x-tweet", id: r.post.id }).catch(() => null);
+        if (emb && Array.isArray(emb.media) && emb.media.length > (data ? data.media.length : 0)) data = emb;
+      }
+      if (!data && want > r.items.length) r.partial = `${want} mídias no post; ${r.items.length} carregada${r.items.length === 1 ? "" : "s"} na tela`;
       if (data && data.media.length >= r.items.length) {
         const d = xItemsFromData(data);
         const els = r.items.filter((it) => it.el);
@@ -1660,6 +1683,7 @@
       lotEl.innerHTML = `<div class="head"><div class="t"><b>${esc(who)}</b><span>${esc(`${kind} · ${counts}`)}</span></div><button class="x" data-x aria-label="Fechar">×</button></div>
         ${r.post.text && r.post.kind === "post" ? `<div class="cap">${esc(r.post.text.slice(0, 220))}</div>` : ""}
         ${r.partial && NET === "instagram" ? `<div class="warn">O Instagram não entregou a lista completa; aqui está a mídia que está na tela.<span class="diag">Diagnóstico: ${esc(r.partial)}</span></div>` : ""}
+        ${r.partial && NET === "x" ? `<div class="warn">O X ainda não entregou todas as mídias deste post. Passe pelas fotos do carrossel (ou abra o post) e clique no lote de novo.<span class="diag">${esc(r.partial)}</span></div>` : ""}
         ${NET === "x" && r.post.kind === "post" ? `<button class="lnk wide" type="button" data-pagelot>Baixar em lote as mídias desta página (perfil, linha do tempo, busca…) →</button>` : ""}
         <div class="bar"><div class="chips">${(nImg && nVid ? [["all", "Tudo"], ["image", `Imagens · ${nImg}`], ["video", `Vídeos · ${nVid}`]] : [])
           .map(([k, l]) => `<button class="chip ${k === filter ? "on" : ""}" type="button" data-f="${k}">${l}</button>`).join("")}</div>

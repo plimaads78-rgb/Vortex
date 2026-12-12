@@ -2,7 +2,7 @@
 ; Gerado automaticamente pelo GitHub Actions — veja .github/workflows/build.yml
 
 #ifndef AppVersion
-  #define AppVersion "1.8.0"
+  #define AppVersion "1.8.1"
 #endif
 
 [Setup]
@@ -99,15 +99,31 @@ end;
 const
   UNINST_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A51-6D2B-4E8A-9C11-5B7E2D4A9F10}_is1';
 
+var
+  { atualização na mesma pasta: os arquivos são trocados no lugar, sem desinstalar antes (desinstalar apagava o
+    Vortex.exe por um instante e o Windows tirava o Vortex fixado da barra de tarefas) }
+  SameUpgrade: Boolean;
+
+function SameDir(A, B: String): Boolean;
+begin
+  Result := CompareText(AddBackslash(Trim(RemoveQuotes(A))), AddBackslash(Trim(RemoveQuotes(B)))) = 0;
+end;
+
 { Remove uma instalação anterior (de qualquer versão, "para todos" ou "só para mim") antes de instalar a nova.
   Configurações e histórico ficam: o desinstalador só apaga dados quando o usuário pede, e em modo silencioso nunca pede. }
 procedure RemoveOldInstall(RootKey: Integer; Where: String);
 var
-  S: String;
+  S, Loc: String;
   Code, I: Integer;
 begin
   if not RegQueryStringValue(RootKey, UNINST_KEY, 'UninstallString', S) then
     exit;
+  if RegQueryStringValue(RootKey, UNINST_KEY, 'InstallLocation', Loc) and SameDir(Loc, ExpandConstant('{app}')) then
+  begin
+    Log('Mesma pasta (' + Where + '): atualização no lugar, sem desinstalar.');
+    SameUpgrade := True;
+    exit;
+  end;
   S := RemoveQuotes(S);
   if not FileExists(S) then
   begin
@@ -128,10 +144,14 @@ end;
 
 procedure RemoveStaleShortcuts();
 begin
-  DeleteFile(ExpandConstant('{userdesktop}\Vortex.lnk'));
-  DeleteFile(ExpandConstant('{commondesktop}\Vortex.lnk'));
-  DeleteFile(ExpandConstant('{userprograms}\Vortex.lnk'));
-  DeleteFile(ExpandConstant('{commonprograms}\Vortex.lnk'));
+  if not SameUpgrade then
+  begin
+    { troca de "para todos" para "só para mim" (ou o contrário): os atalhos da outra instalação saem }
+    DeleteFile(ExpandConstant('{userdesktop}\Vortex.lnk'));
+    DeleteFile(ExpandConstant('{commondesktop}\Vortex.lnk'));
+    DeleteFile(ExpandConstant('{userprograms}\Vortex.lnk'));
+    DeleteFile(ExpandConstant('{commonprograms}\Vortex.lnk'));
+  end;
   DeleteFile(ExpandConstant('{userprograms}\Vortex - extensão do navegador.lnk'));
   DeleteFile(ExpandConstant('{commonprograms}\Vortex - extensão do navegador.lnk'));
   DeleteFile(ExpandConstant('{userprograms}\Vortex - instalar no Tor Browser.lnk'));
@@ -143,6 +163,7 @@ var
   Code: Integer;
 begin
   Exec(ExpandConstant('{cmd}'), '/C taskkill /IM Vortex.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  SameUpgrade := False;
   if IsWin64 then
     RemoveOldInstall(HKLM64, 'todos os usuários');
   RemoveOldInstall(HKLM32, 'todos os usuários (32 bits)');

@@ -1,5 +1,28 @@
 # Registro de mudanças
 
+## 1.8.1 — 11/12/2026
+
+**Barra de tarefas e cor de tema**
+- O Vortex fixado na barra de tarefas não ganha mais um segundo ícone ao trocar a cor: a cor de tema muda só a
+  interface, e o ícone do Windows (barra de tarefas, atalhos, bandeja, janela) fica sempre o do instalador. Os atalhos
+  que a 1.8.0 tinha trocado voltam sozinhos para o ícone do Vortex.
+- Atualizar o Vortex não tira mais o ícone fixado da barra de tarefas: a versão nova é instalada no lugar da anterior,
+  sem desinstalar antes.
+- O painel animado não trava mais ao trocar a cor (inclusive arrastando no seletor de cor livre).
+
+**Visual**
+- Ícones de arquivo novos, no estilo da janela: folha de vidro escuro com o símbolo do tipo e a extensão numa etiqueta
+  na cor do tema (lista, grade e detalhes).
+- Player de áudio: as mesmas barras de vidro do painel principal, seguindo o volume real da música (calculado uma vez
+  pelo Vortex), com a luz acompanhando a posição da faixa; a capa fica no canto. Sai o disco girando.
+
+**Lote do X (Twitter)**
+- O lote do post traz todas as fotos e vídeos mesmo no carrossel, que só desenha parte delas: a lista vem dos dados
+  que a página do X já tem na tela, inclusive em abas abertas antes de instalar ou atualizar a extensão.
+- Reserva: para posts públicos, a lista vem do serviço de embeds do próprio X. Se ainda faltar mídia, o lote avisa
+  quantas o post tem e quantas carregaram.
+- O lote da página (perfil, linha do tempo) também passa a enxergar os posts que já estavam na tela.
+
 ## 1.8.0 — 11/12/2026
 
 **Cor de tema e painel “Luz líquida”**

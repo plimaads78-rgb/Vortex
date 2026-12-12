@@ -47,7 +47,7 @@
   }
   function keep(t) {
     const L = t.legacy;
-    if (!L || typeof L !== "object" || L.retweeted_status_result) return;   // repost: a mídia é do original (vem à parte)
+    if (!L || typeof L !== "object" || L.retweeted_status_result || L.retweeted_status || L.retweeted_status_id_str) return;   // repost: a mídia é do original (vem à parte)
     const id = str(t.rest_id) || str(L.id_str);
     if (!/^\d{5,25}$/.test(id)) return;
     const list = (L.extended_entities && L.extended_entities.media) || (L.entities && L.entities.media) || [];
@@ -112,9 +112,61 @@
     return xsend.apply(this, arguments);
   };
 
+  /* Posts que já estão na tela: os dados de cada post também ficam nos componentes da própria página (React). Assim o
+     lote funciona mesmo para o que carregou antes desta cópia do script (aba aberta antes de instalar ou atualizar a
+     extensão) e para o carrossel de mídias, que só desenha parte das fotos. Só leitura, nada é pedido ao site. */
+  const fiberOf = (el) => { for (const k of Object.keys(el)) if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) return el[k]; return null; };
+  const SKIP = new Set(["return", "child", "sibling", "stateNode", "_owner", "alternate", "_store", "ref", "children"]);
+  function asTweet(o) {
+    if (o.rest_id && o.legacy && typeof o.legacy === "object") return o;
+    // forma "achatada" (store da página): os campos do legacy direto no objeto e o autor em "user"
+    if (typeof o.id_str === "string" && (o.extended_entities || o.entities) && ("full_text" in o || "text" in o || "created_at" in o)) {
+      const u = o.user && typeof o.user === "object" ? o.user : null;
+      return { rest_id: o.id_str, legacy: o, core: { user_results: { result: { legacy: u || {} } } }, note_tweet: o.note_tweet };
+    }
+    return null;
+  }
+  function dig(root, budget) {
+    const seen = new Set(), queue = [[root, 0]];
+    let found = 0;
+    while (queue.length && budget.n-- > 0) {
+      const [o, d] = queue.shift();
+      if (!o || typeof o !== "object" || seen.has(o) || (typeof Node !== "undefined" && o instanceof Node)) continue;
+      seen.add(o);
+      const t = asTweet(o);
+      if (t) { try { keep(t); found++; } catch (e) { /* */ } }
+      if (d >= 4) continue;
+      for (const k in o) {
+        if (SKIP.has(k)) continue;
+        let v; try { v = o[k]; } catch (e) { continue; }
+        if (v && typeof v === "object") queue.push([v, d + 1]);
+      }
+    }
+    return found;
+  }
+  const harvested = new WeakMap();
+  function harvest() {
+    for (const art of document.querySelectorAll("article")) {
+      const sig = [...art.querySelectorAll('a[href*="/status/"]')].map((a) => a.getAttribute("href")).join(" ");
+      if (harvested.get(art) === sig) continue;
+      let f = fiberOf(art), got = 0, after = 0;
+      const budget = { n: 2500 };
+      for (let i = 0; f && i < 30 && budget.n > 0; i++, f = f.return) {
+        if (f.memoizedProps && typeof f.memoizedProps === "object") got += dig(f.memoizedProps, budget);
+        if (got && ++after > 3) break;   // achou o post: mais uns níveis (post citado) e para
+      }
+      // sem mídia no post (ou já lido): não lê de novo até o post mudar; com mídia ainda sem dados, tenta na próxima
+      if (got || !art.querySelector('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], a[href*="/photo/"], a[href*="/video/"]')) harvested.set(art, sig);
+    }
+  }
+
   // o que a extensão consulta (pelo fundo dela, no mundo da página): os posts com mídia guardados nesta aba
   Object.defineProperty(window, "__vortexX", { value: {
-    get() { return JSON.stringify({ page: pageKey(location.pathname), posts: [...posts.values()] }); },
+    get(ids) {
+      try { harvest(); } catch (e) { /* */ }
+      const list = Array.isArray(ids) && ids.length ? ids.map((i) => posts.get(String(i))).filter(Boolean) : [...posts.values()];
+      return JSON.stringify({ page: pageKey(location.pathname), posts: list });
+    },
     pageKey,
   } });
 })();

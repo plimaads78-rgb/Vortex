@@ -249,11 +249,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case "x-data": {   // posts com mídia que a própria página do X carregou (guardados pelo xpage.js)
         if (!chrome.scripting || !chrome.scripting.executeScript || !sender.tab) return reply("");
+        const target = { tabId: sender.tab.id, frameIds: [sender.frameId || 0] };
+        const ids = Array.isArray(msg.ids) ? msg.ids.map(String).slice(0, 400) : null;
         try {
-          const [r] = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN",
-            func: () => (window.__vortexX ? window.__vortexX.get() : "") });
+          let [r] = await chrome.scripting.executeScript({ target, world: "MAIN", func: (i) => (window.__vortexX ? window.__vortexX.get(i) : null), args: [ids] });
+          if (!r || r.result == null) {
+            // aba aberta antes de instalar/atualizar a extensão: coloca o leitor agora (ele lê o que já está na tela)
+            await chrome.scripting.executeScript({ target, world: "MAIN", files: ["xpage.js"] });
+            [r] = await chrome.scripting.executeScript({ target, world: "MAIN", func: (i) => (window.__vortexX ? window.__vortexX.get(i) : ""), args: [ids] });
+          }
           return reply(r && typeof r.result === "string" ? r.result : "");
         } catch { return reply(""); }
+      }
+      case "x-tweet": {   // reserva: as mídias de um post público pelo serviço de embeds do X (sem login, sem a sua conta)
+        return reply(await xSyndication(String(msg.id || "")));
       }
       case "version": {
         const mine = chrome.runtime.getManifest().version;
@@ -435,4 +444,43 @@ if (IS_TOR && typeof browser !== "undefined" && browser.proxy && browser.proxy.o
     if (fromMe && port === String(cfg.port)) return { type: "http", host: "127.0.0.1", port: Number(cfg.port) };
     return undefined;
   }, { urls: ["http://127.0.0.1/*"] });
+}
+
+
+/* ------------------------------------------------------------ X: mídias de um post pelo serviço público de embeds
+   (o mesmo que mostra posts incorporados em outros sites). Reserva para quando a página não entregou a lista: só posts
+   públicos; nada da sua conta é enviado. */
+function xMedia(m, n) {
+  if (!m || typeof m !== "object") return null;
+  const o = m.original_info || {}, w = Number(o.width) || 0, h = Number(o.height) || 0;
+  const poster = typeof m.media_url_https === "string" ? m.media_url_https : "";
+  if (m.type === "photo") {
+    const p = /^(https:\/\/pbs\.twimg\.com\/media\/([\w-]+))\.(jpe?g|png|webp)$/i.exec(poster);
+    if (!p) return null;
+    const fmt = p[3].toLowerCase().replace("jpeg", "jpg");
+    return { n, type: "image", mid: p[2], url: `${p[1]}?format=${fmt}&name=orig`, thumb: `${p[1]}?format=${fmt}&name=small`, ext: fmt, w, h };
+  }
+  if (m.type === "video" || m.type === "animated_gif") {
+    const v = ((m.video_info && m.video_info.variants) || []).filter((x) => x && x.content_type === "video/mp4" && /^https:\/\/video\.twimg\.com\//.test(x.url || ""))
+      .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+    const thumb = /^https:\/\/pbs\.twimg\.com\//.test(poster) ? `${poster}${poster.includes("?") ? "&" : "?"}name=small` : "";
+    return { n, type: "video", gif: m.type === "animated_gif", url: v.length ? v[0].url : "", thumb, ext: "mp4", w, h,
+      duration: Math.round((Number(m.video_info && m.video_info.duration_millis) || 0) / 100) / 10 };
+  }
+  return null;
+}
+async function xSyndication(id) {
+  if (!/^\d{5,25}$/.test(id)) return null;
+  const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+  try {
+    const r = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${token}`, { credentials: "omit" });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j || j.__typename !== "Tweet") return null;
+    const media = (Array.isArray(j.mediaDetails) ? j.mediaDetails : []).map((m, i) => xMedia(m, i + 1)).filter(Boolean);
+    if (!media.length) return null;
+    const u = j.user || {};
+    return { id, user: u.screen_name || "", name: u.name || "", text: String(j.text || "").replace(/\s*https:\/\/t\.co\/\w+\s*$/, ""),
+      t: Date.parse(j.created_at || "") || 0, media, via: "embed" };
+  } catch { return null; }
 }

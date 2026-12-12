@@ -375,12 +375,20 @@ select.input option { background: #141418; }
 .with-btn .input { flex: 1; }
 
 .media-head { display: flex; gap: 14px; align-items: center; }
-.preview.fileicon { flex-direction: column; gap: 6px; color: var(--fc); background: radial-gradient(70% 90% at 50% 40%, color-mix(in srgb, var(--fc) 14%, transparent), transparent 70%), #0b0b0e; }
-.preview.fileicon svg { filter: drop-shadow(0 0 12px color-mix(in srgb, var(--fc) 45%, transparent)); }
-.preview.fileicon b { font: 700 15px var(--mono); letter-spacing: .08em; color: #fff; }
-.preview.fileicon span { font: 600 11px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.thumb .fi { display: flex; align-items: center; gap: 4px; color: var(--fc); }
-.thumb .fi b { color: var(--soft); font-size: 9.5px; letter-spacing: .04em; }
+/* ícone de arquivo (folha de vidro + etiqueta na cor do tema) */
+.fsheet { display: block; flex-shrink: 0; overflow: visible; }
+.fsheet .fs-page { fill: rgba(255, 255, 255, .055); stroke: rgba(255, 255, 255, .2); stroke-width: 1; }
+.fsheet .fs-fold { fill: rgba(255, 255, 255, .1); stroke: rgba(255, 255, 255, .2); stroke-width: 1; stroke-linejoin: round; }
+.fsheet .fs-glyph { fill: none; stroke: rgba(255, 255, 255, .78); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.fsheet .fs-tag { fill: var(--acc); }
+.fsheet .fs-ext { fill: var(--on-acc, #fff); font: 700 6.4px var(--mono); letter-spacing: .02em; }
+.preview.fileicon { flex-direction: column; gap: 12px;
+  background: radial-gradient(60% 70% at 50% 46%, rgba(var(--acc-rgb), .1), transparent 72%), linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, 0)), #0b0b0e; }
+.preview.fileicon .fsheet { filter: drop-shadow(0 10px 22px rgba(0, 0, 0, .55)) drop-shadow(0 0 18px rgba(var(--acc-rgb), .14)); }
+.preview.fileicon span { font: 600 11px var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.thumb .fi { display: flex; align-items: center; gap: 6px; }
+.thumb .fi .fsheet { height: min(26px, calc(var(--thumb-h, 36px) - 8px)); width: auto; }
+.thumb .fi b { color: var(--soft); font: 700 9.5px var(--mono); letter-spacing: .04em; }
 .media-head .preview { width: 150px; flex-shrink: 0; font-size: 14px; }
 .media-head .t { font-weight: 600; font-size: 14px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .media-head .s { color: var(--muted); font-size: 12px; margin-top: 4px; }
@@ -628,17 +636,15 @@ body.resizing .drawer { transition: none; }
   display: flex; align-items: center; justify-content: center; }
 .player video, .player img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: #000; }
 .player.tall video, .player.tall img { width: auto; max-width: 100%; max-height: 58vh; }
-/* áudio: capa quadrada sobre o fundo desfocado; sem capa, um disco de vinil que gira enquanto toca */
-.vxp-art { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: 118px; height: 118px; border-radius: 12px; z-index: 1; }
-.vxp-art.cover { background: center / cover; box-shadow: 0 10px 30px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .08); }
-.vxp-art.disc { border-radius: 50%; background: repeating-radial-gradient(circle at 50% 50%, #151518 0 2px, #1d1d22 2px 3px), #111;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06), 0 0 26px rgba(var(--acc-rgb), .25); animation: disc 3.2s linear infinite; animation-play-state: paused; }
-.vxp-art.disc::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 30deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, .1) 8%, rgba(255, 255, 255, 0) 16%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, .08) 58%, rgba(255, 255, 255, 0) 66%); }
-.vxp-art.disc i { position: absolute; inset: 36%; border-radius: 50%; background: radial-gradient(circle, #0b0b0d 0 14%, rgb(var(--acc-hi-rgb)) 15% 60%, rgb(var(--acc-lo-rgb)) 61%); }
-.vxp.playing .vxp-art.disc { animation-play-state: running; }
-@keyframes disc { to { transform: translateX(-50%) rotate(360deg); } }
-body.lite .vxp-art.disc { animation: none; }
-.player.audio { padding: 150px 12px 12px; background: linear-gradient(rgba(0, 0, 0, .62), rgba(0, 0, 0, .9)), var(--art, none) center / cover, #141418; }
+/* áudio: barras de vidro (canvas) seguindo a música; a capa ou um quadro com a nota no canto */
+.vxp-viz { position: absolute; left: 0; right: 0; top: 0; height: 150px; width: 100%; pointer-events: none; }
+.vxp-art { position: absolute; left: 14px; top: 14px; width: 64px; height: 64px; border-radius: 11px; z-index: 1; }
+.vxp-art.cover { background: center / cover; box-shadow: 0 10px 26px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .1); }
+.vxp-art.note { display: grid; place-items: center; color: rgb(var(--acc-hi-rgb)); background: linear-gradient(160deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .02));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12), 0 8px 22px rgba(0, 0, 0, .45); backdrop-filter: blur(8px); }
+.vxp-art.note svg { filter: drop-shadow(0 0 8px rgba(var(--acc-rgb), .7)); }
+.player.audio { padding: 150px 12px 12px; background: linear-gradient(rgba(10, 10, 12, .78), rgba(8, 8, 10, .95)), var(--art, none) center / cover, #0c0c0f; }
+.player.audio .vxp-ui { position: relative; z-index: 2; }
 .player.audio audio { width: 100%; }
 .pl-max { position: absolute; right: 8px; top: 8px; z-index: 2; background: rgba(0, 0, 0, .55); opacity: 0; transition: opacity .15s; }
 .player:hover .pl-max { opacity: 1; }
@@ -769,7 +775,9 @@ body.lite .popover { backdrop-filter: none; background: #121216; }
 .tile .thumb { position: relative; width: 100%; height: auto; aspect-ratio: 16 / 9; flex-shrink: 0; min-height: 0; border-radius: 9px; overflow: hidden;
   background: #0b0b0e center / contain no-repeat; font-size: 15px; }
 .tile .thumb.has-img { border-color: transparent; }
-.tile .thumb .t-ext { font: 700 clamp(11px, calc(var(--tile-w) / 12), 22px) var(--sans); letter-spacing: .08em; color: var(--soft); }
+.tile .thumb .t-ext { display: grid; place-items: center; }
+.tile .thumb .t-ext .fsheet { height: clamp(40px, calc(var(--tile-w) / 3.2), 76px); width: auto; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, .5)); }
+.tile .thumb:not(.has-img) { background: radial-gradient(70% 80% at 50% 45%, rgba(var(--acc-rgb), .08), transparent 70%), #121216; }
 .tile .t-badge { position: absolute; left: 7px; top: 7px; }
 .tile .t-badge .status { padding: 4px 7px; border-radius: 8px; background: rgba(0, 0, 0, .66); font-size: 0; gap: 0; }
 .tile .t-badge .status svg, .tile .t-badge .status .dot { width: 12px; height: 12px; }

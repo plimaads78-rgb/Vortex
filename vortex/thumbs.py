@@ -91,3 +91,45 @@ def make(item, ffmpeg: str | None) -> bool:
 
 def remove(item_id: str):
     path_for(item_id).unlink(missing_ok=True)
+    (folder() / f"{item_id}.peaks.json").unlink(missing_ok=True)
+
+
+def peaks(item, ffmpeg: str | None, rate: int = 20) -> dict:
+    """Volume do áudio ao longo do tempo (0–1, `rate` valores por segundo): as barras do player seguem a música.
+    Calculado uma vez com o FFmpeg (mono, 4 kHz) e guardado ao lado das miniaturas."""
+    import array
+    import json
+    import math
+    cache = folder() / f"{item.id}.peaks.json"
+    if cache.exists():
+        try:
+            return json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    path = Path(item.save_path or "")
+    if not ffmpeg or not path.exists():
+        return {"rate": rate, "v": []}
+    sr = 4000
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path), "-t", "7200", "-vn", "-ac", "1", "-ar", str(sr),
+           "-f", "s16le", "-acodec", "pcm_s16le", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=120, creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.info("volume do áudio falhou (%s): %s", item.id, e)
+        return {"rate": rate, "v": []}
+    data = array.array("h")
+    data.frombytes(r.stdout[: len(r.stdout) // 2 * 2])
+    if sys.byteorder == "big":
+        data.byteswap()
+    win = max(1, sr // rate)
+    vals = []
+    for i in range(0, len(data) - win + 1, win):
+        chunk = data[i:i + win]
+        vals.append(math.sqrt(sum(x * x for x in chunk[::4]) / max(1, len(chunk[::4]))))
+    top = sorted(vals)[int(len(vals) * 0.98)] if vals else 0
+    out = {"rate": rate, "v": [round(min(1.0, v / top), 3) for v in vals] if top > 0 else []}
+    try:
+        cache.write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
+    except OSError:
+        pass
+    return out

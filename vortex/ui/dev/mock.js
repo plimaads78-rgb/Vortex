@@ -23,6 +23,7 @@
       mk({ name: "Amostra horizontal.webm", url: "https://exemplo.com/a.webm", kind: "video", status: "completed", total: 2e6, downloaded: 2e6, category: "Vídeos", site: "exemplo.com", created: now - 50, completed: now - 40, media: "dev/amostra-1.webm", thumbnail: thumb(30), duration: 12 }),
       mk({ name: "Amostra vertical.webm", url: "https://exemplo.com/b.webm", kind: "video", status: "completed", total: 1e6, downloaded: 1e6, category: "Vídeos", site: "exemplo.com", created: now - 45, completed: now - 35, media: "dev/amostra-2.webm", thumbnail: thumb(280), duration: 8 }),
       mk({ name: "Amostra imagem.png", url: "https://exemplo.com/c.png", status: "completed", total: 2e5, downloaded: 2e5, category: "Imagens", site: "exemplo.com", created: now - 44, completed: now - 34, media: "dev/amostra-3.png" }),
+      mk({ name: "Amostra música.mp3", url: "https://exemplo.com/d.mp3", status: "completed", total: 16e4, downloaded: 16e4, category: "Músicas", site: "exemplo.com", created: now - 4000, completed: now - 3990, media: "dev/amostra-4.mp3", duration: 20 }),
     );
   }
   const segs = Array.from({ length: 8 }, (_, i) => ({ from: i / 8, size: 1 / 8, done: [1, 1, 0.82, 0.71, 0.6, 0.5, 0.33, 0.12][i] }));
@@ -46,7 +47,7 @@
   const label = { queued: "Na fila", downloading: "Baixando", paused: "Pausado", completed: "Concluído", error: "Erro", scheduled: "Agendado" };
   const ok = (v) => Promise.resolve(v);
   window.VortexMock = {
-    info: () => ok({ version: "1.8.0", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
+    info: () => ok({ version: "1.8.1", ytdlp: "2026.11.23", ffmpeg: true, deno: true, categories: ["Vídeos", "Músicas", "Imagens", "Documentos", "Compactados", "Programas", "Privado", "Outros"], firstRun: location.search.includes("setup") }),
     state: (last) => { step(); const act = items.filter((i) => i.status === "downloading"); return ok({ items: items.map((i) => ({ ...i, statusLabel: label[i.status] })), events: events.filter((e) => e.id > last),
       stats: { speed: act.reduce((a, b) => a + b.speed, 0), active: act.length, queued: items.filter((i) => ["queued", "paused"].includes(i.status)).length, completed: items.filter((i) => i.status === "completed").length },
       limit: { enabled: settings.speed_limit_enabled, kbps: settings.speed_limit_kbps }, game: false, schedule: { enabled: false, inside: true }, folder: settings.download_dir, engine: { active: "2026.11.23" } }); },
@@ -78,6 +79,7 @@
     settings_get: () => ok(JSON.parse(JSON.stringify(settings))),
     set_fullscreen: (on) => ok(!!on),
     settings_save: (v) => { Object.assign(settings, v); return ok(true); },
+    audio_peaks: () => ok({ rate: 20, v: Array.from({ length: 400 }, (_, i) => { const t = i / 20; return +((0.25 + 0.75 * Math.abs(Math.sin(Math.PI * 2 * t)) ** 6) * (t > 8 ? 1 : 0.45)).toFixed(3); }) }),
     theme_apply: (c) => { settings.theme_color = c; (window.__calls = window.__calls || []).push(["theme_apply", c]); return ok(c); },
     probe: (url) => new Promise((res) => setTimeout(() => {
       if (url.includes("playlist")) return res({ ok: true, kind: "playlist", title: "Curso completo de fotografia", site: "Youtube", uploader: "Escola Foto", count: 6, source: url, page: url, choice: { quality: "1080", container: "mp4", category: "", always_best: false },

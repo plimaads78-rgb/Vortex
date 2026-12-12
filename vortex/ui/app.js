@@ -440,9 +440,11 @@ const HeroBars = (() => {
     S.raf = 0;
     if (document.hidden || !canvas.isConnected) return;
     const dt = Math.min(0.1, (t - (S.last || t)) / 1000) || 0.016;
-    if (motionOff()) { S.last = t; draw(0.016); return; }   // um quadro parado
+    // um erro num quadro nunca pode parar a animação (antes, o painel podia congelar ao trocar a cor)
+    const safe = (d) => { try { draw(d); } catch (e) { S.h = []; S.b = []; S.rib = null; } };
+    if (motionOff()) { S.last = t; safe(0.016); return; }   // um quadro parado
     const every = S.over ? 15 : 32;   // 60 qps com o mouse em cima, ~30 no resto
-    if (t - S.lastDraw >= every) { S.last = t; S.lastDraw = t; draw(dt); }
+    if (t - S.lastDraw >= every) { S.last = t; S.lastDraw = t; safe(dt); }
     S.raf = requestAnimationFrame(frame);
   }
   function wake() { if (!S.raf) { S.last = 0; S.raf = requestAnimationFrame(frame); } }
@@ -460,6 +462,9 @@ const HeroBars = (() => {
     new ResizeObserver(() => { fit(); if (motionOff()) wake(); }).observe(h);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
     matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", wake);
+    // janela do seletor de cor do Windows, foco que volta, painel redesenhado: a animação sempre retoma sozinha
+    window.addEventListener("focus", wake);
+    setInterval(() => { if (!S.raf && !document.hidden && canvas.isConnected && !motionOff()) wake(); }, 1500);
   }
   // estado do painel: baixando (com progresso 0–1, ou -1 quando o tamanho é desconhecido) ou parado
   function setState(dl, prog = -1) { S.dl = !!dl; S.prog = dl ? prog : -1; }
@@ -869,7 +874,7 @@ function updateTile(t, it) {
   if (r.thumb !== it.thumbnail || r.name !== it.name) {
     th.style.backgroundImage = it.thumbnail ? `url('${it.thumbnail.replace(/'/g, "%27")}')` : "";
     th.classList.toggle("has-img", !!it.thumbnail);
-    setText(th.querySelector(".t-ext"), it.thumbnail ? "" : (ext(it.name) || (it.kind === "video" ? "VÍDEO" : "ARQ")));
+    th.querySelector(".t-ext").innerHTML = it.thumbnail ? "" : fileSheetSVG(it, 64);
     th.classList.toggle("playable", !!(it.media && PLAYABLE.test(ext(it.name))));
     r.thumb = it.thumbnail; r.name = it.name;
   }
@@ -1194,20 +1199,32 @@ const FILE_FAM = [
   ["code", "Código", /^(JS|TS|PY|JSON|XML|HTML|CSS|C|CPP|H|CS|JAVA|GO|RS|PHP|SH|PS1|SQL|YML|YAML|INI)$/, '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>', "#14d39a"],
   ["font", "Fonte", /^(TTF|OTF|WOFF|WOFF2)$/, '<path d="M4 20 10 4h1l6 16M6.5 14h8"/>', "#e8e8ec"],
   ["torrent", "Torrent", /^(TORRENT)$/, '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', "#3ddc84"],
-  ["video", "Vídeo", /^(AVI|WMV|FLV|MPG|MPEG|3GP|TS|VOB|RM|RMVB|OGV)$/, '<rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/>', "#ff6b75"],
-  ["audio", "Áudio", /^(AAC|WMA|AIFF|AIF|MID|MIDI|AMR|APE|ALAC)$/, '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>', "#ff3d8b"],
-  ["image", "Imagem", /^(PSD|AI|SVG|TIF|TIFF|BMP|HEIC|AVIF|ICO|RAW|CR2|NEF|DNG|EPS)$/, '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>', "#ffd28a"],
+  ["video", "Vídeo", /^(MP4|M4V|WEBM|MKV|MOV|AVI|WMV|FLV|MPG|MPEG|3GP|TS|VOB|RM|RMVB|OGV)$/, '<rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/>', "#ff6b75"],
+  ["audio", "Áudio", /^(MP3|M4A|OPUS|OGG|WAV|FLAC|AAC|WMA|AIFF|AIF|MID|MIDI|AMR|APE|ALAC)$/, '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>', "#ff3d8b"],
+  ["image", "Imagem", /^(JPG|JPEG|PNG|GIF|WEBP|PSD|AI|SVG|TIF|TIFF|BMP|HEIC|AVIF|ICO|RAW|CR2|NEF|DNG|EPS)$/, '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>', "#ffd28a"],
 ];
 function fileFam(name) {
   const e = ext(name);
   const f = FILE_FAM.find(([, , re]) => re.test(e));
   return f ? { key: f[0], label: f[1], path: f[3], color: f[4], ext: e } : { key: "file", label: "Arquivo", path: '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5"/>', color: "#c9c9cf", ext: e };
 }
+/* Ícone de arquivo no estilo do Vortex: folha de vidro escuro com a dobra no canto, o símbolo do tipo em branco
+   suave e a extensão numa etiqueta na cor do tema (a mesma linguagem do resto da janela). */
+function fileSheetSVG(it, h, label = true) {
+  const f = fileFam(it.name), e = (f.ext || (it.kind === "video" ? "VÍDEO" : "ARQ")).slice(0, 5);
+  const bw = Math.min(34, Math.max(17, 6 + e.length * 4.7));
+  const w = Math.round(h * 0.8);
+  return `<svg class="fsheet" width="${w}" height="${h}" viewBox="0 0 40 50" aria-hidden="true">
+    <path d="M9 2.5h17.5l9.5 9.5v31a4.5 4.5 0 0 1-4.5 4.5H9A4.5 4.5 0 0 1 4.5 43V7A4.5 4.5 0 0 1 9 2.5Z" class="fs-page"/>
+    <path d="M26.5 2.5V8a4 4 0 0 0 4 4H36" class="fs-fold"/>
+    <g transform="translate(11.8 ${label ? 12.6 : 15.6}) scale(.7)" class="fs-glyph">${f.path}</g>
+    ${label ? `<rect x="2" y="33.6" width="${bw.toFixed(1)}" height="10" rx="2.6" class="fs-tag"/><text x="${(2 + bw / 2).toFixed(1)}" y="40.95" text-anchor="middle" class="fs-ext">${esc(e)}</text>`
+      : `<rect x="9" y="39" width="12" height="2.6" rx="1.3" class="fs-tag"/>`}</svg>`;
+}
 function fileIconHTML(it, big = true) {
   const f = fileFam(it.name);
-  const svg = `<svg width="${big ? 46 : 15}" height="${big ? 46 : 15}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${big ? 1.5 : 2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${f.path}</svg>`;
-  return big ? `<div class="preview fileicon" style="--fc:${f.color}">${svg}<b>${esc(f.ext || "ARQUIVO")}</b><span>${f.label}</span></div>`
-    : `<span class="fi" style="--fc:${f.color}">${svg}<b>${esc(f.ext || (it.kind === "video" ? "VÍDEO" : "ARQ"))}</b></span>`;
+  return big ? `<div class="preview fileicon">${fileSheetSVG(it, 104)}<span>${esc(f.label)}${f.ext ? ` · ${esc(f.ext)}` : ""}</span></div>`
+    : `<span class="fi">${fileSheetSVG(it, 26, false)}<b>${esc(f.ext || (it.kind === "video" ? "VÍDEO" : "ARQ"))}</b></span>`;
 }
 function mediaKind(it) {
   if (!it || !it.media) return "";
@@ -1228,8 +1245,9 @@ function playerHTML(it, inTheater = false) {
   const tag = k === "video" ? `<video src="${esc(it.media)}" preload="metadata" playsinline${poster}></video>` : `<audio src="${esc(it.media)}" preload="metadata"></audio>`;
   const b = (p, icon, label, key = "", cls = "") => `<button type="button" class="${cls}" data-p="${p}" title="${label}${key ? ` (${key})` : ""}" aria-label="${label}">${icon}</button>`;
   // áudio: a capa (do site ou a embutida no arquivo) ou, sem capa, um disco que gira enquanto toca
-  const art = k === "audio" ? (it.thumbnail ? `<div class="vxp-art cover" style="background-image:url('${esc(it.thumbnail)}')"></div>`
-    : `<div class="vxp-art disc" aria-hidden="true"><i></i></div>`) : "";
+  // áudio: as barras de vidro do painel, seguindo o volume da música; a capa (do site ou do arquivo) num canto
+  const art = k === "audio" ? `<canvas class="vxp-viz" aria-hidden="true"></canvas>${it.thumbnail ? `<div class="vxp-art cover" style="background-image:url('${esc(it.thumbnail)}')"></div>`
+    : `<div class="vxp-art note" aria-hidden="true">${ico('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>', 22, 1.8)}</div>`}` : "";
   return `<div class="player vxp ${k === "audio" ? "audio" : ""}" data-kind="${k}" tabindex="0" aria-label="Player: ${esc(it.name)}" ${k === "audio" && it.thumbnail ? `style="--art:url('${esc(it.thumbnail)}')"` : ""}>
     ${tag}${art}
     ${k === "video" ? `<button class="vxp-big" type="button" data-p="play" aria-label="Reproduzir">${PI.big}</button>` : ""}
@@ -1246,6 +1264,83 @@ function playerHTML(it, inTheater = false) {
     <div class="vxp-menu" role="menu" hidden></div>
     <div class="pl-err" hidden>Este formato não abre aqui. <button class="btn sm" type="button" data-act="open" data-id="${it.id}">Abrir no player do Windows</button></div>
   </div>`;
+}
+
+/* Barras do player de áudio: a mesma linguagem do painel principal (vidro canelado, luz na cor do tema), seguindo o
+   volume real da música — calculado uma vez pelo Vortex com o FFmpeg. A luz acompanha a posição da faixa. Tocando: 30
+   quadros por segundo; pausado: um quadro parado; "Efeitos visuais leves": barras paradas. */
+function AudioViz(box, m, it) {
+  const cv = box.querySelector(".vxp-viz"); if (!cv) return null;
+  const ctx = cv.getContext("2d");
+  let env = null, raf = 0, last = 0, alive = true, W = 0, H = 0, h = [], rib = null, ribW = 0;
+  call("audio_peaks", it.id).then((r) => { if (r && Array.isArray(r.v) && r.v.length) env = r; if (alive) draw(0); });
+  const level = (t) => {
+    if (env) { const i = Math.max(0, Math.min(env.v.length - 1, Math.floor(t * env.rate))); return env.v[i] || 0; }
+    return 0.42 + 0.18 * Math.sin(t * 2.3) + 0.12 * Math.sin(t * 5.1 + 1) + 0.08 * Math.sin(t * 9.7);   // sem o FFmpeg
+  };
+  function fit() {
+    const r = cv.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1);
+    if (!r.width || !r.height) return false;
+    if (Math.round(r.width * k) !== cv.width || Math.round(r.height * k) !== cv.height) {
+      cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); ctx.setTransform(k, 0, 0, k, 0, 0); rib = null;
+    }
+    W = r.width; H = r.height; return true;
+  }
+  function draw(dt) {
+    if (!fit()) return;
+    const n = Math.max(16, Math.min(56, Math.round(W / 11))), bw = W / n, gap = Math.max(1, bw * 0.08);
+    if (h.length !== n) h = Array(n).fill(0.08);
+    const t = m.currentTime || 0, playing = !m.paused && !m.ended, d = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 0;
+    const c = THEME.rgb, light = mixRgb(c, [255, 255, 255], 0.45), deep = mixRgb(c, [0, 0, 0], 0.6);
+    const px = d ? (t / d) * W : W * 0.3;
+    ctx.clearRect(0, 0, W, H);
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1), mid = Math.abs(u - 0.5) * 2;
+      // cada barra lê o volume um pouco atrás no tempo (a onda corre do centro para as pontas) e tem seu "timbre"
+      const v = level(Math.max(0, t - mid * 0.18));
+      const timbre = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(i * 1.7 + t * 3.1 + Math.sin(i * 0.43 + t * 1.3) * 2));
+      const shape = 0.35 + 0.65 * Math.exp(-((u - 0.5) ** 2) / 0.18);
+      const target = playing ? Math.min(0.97, 0.1 + 0.88 * v * timbre * shape) : 0.06 + 0.3 * v * shape;
+      const k = dt ? (target > h[i] ? 1 - Math.exp(-dt * 22) : 1 - Math.exp(-dt * 6)) : 1;   // sobe rápido, desce devagar
+      h[i] += (target - h[i]) * k;
+      const top = H - h[i] * H, near = Math.exp(-((((i + 0.5) * bw - px) / (W * 0.16)) ** 2)), B = 1 + 1.6 * near;
+      const gr = ctx.createLinearGradient(0, top, 0, H);
+      gr.addColorStop(0, `rgba(${deep},0)`); gr.addColorStop(0.4, `rgba(${c},${(0.24 * B).toFixed(3)})`);
+      gr.addColorStop(0.85, `rgba(${c},${Math.min(1, 0.55 * B).toFixed(3)})`); gr.addColorStop(1, `rgba(${light},${Math.min(1, 0.8 * B).toFixed(3)})`);
+      ctx.fillStyle = gr; ctx.fillRect(i * bw + gap / 2, top, bw - gap, H - top);
+    }
+    // luz na posição da faixa (por dentro das barras) e vidro canelado, como no painel
+    ctx.globalCompositeOperation = "source-atop";
+    const rg = ctx.createRadialGradient(px, H * 0.85, 0, px, H * 0.85, W * 0.28);
+    rg.addColorStop(0, `rgba(${mixRgb(c, [255, 255, 255], 0.2)},${playing ? 0.75 : 0.45})`); rg.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    if (!rib || ribW !== bw) {
+      const o = document.createElement("canvas"); o.width = Math.max(2, Math.round(bw)); o.height = 2; const oc = o.getContext("2d");
+      const g = oc.createLinearGradient(0, 0, o.width, 0);
+      g.addColorStop(0, "rgba(0,0,0,.5)"); g.addColorStop(0.3, "rgba(0,0,0,0)"); g.addColorStop(0.55, "rgba(255,255,255,.12)"); g.addColorStop(1, "rgba(0,0,0,.45)");
+      oc.fillStyle = g; oc.fillRect(0, 0, o.width, 2); rib = ctx.createPattern(o, "repeat"); ribW = bw;
+    }
+    ctx.fillStyle = rib; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "destination-over";
+    const halo = ctx.createRadialGradient(px, H, 0, px, H, W * 0.4);
+    halo.addColorStop(0, `rgba(${c},${playing ? 0.2 : 0.1})`); halo.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  function frame(ts) {
+    raf = 0;
+    if (!alive || !cv.isConnected) return;
+    const dt = Math.min(0.1, (ts - (last || ts)) / 1000) || 0.033;
+    if (ts - last >= 32) { last = ts; try { draw(dt); } catch (e) { h = []; } }
+    if (!m.paused && !m.ended && !motionOff() && !document.hidden) raf = requestAnimationFrame(frame);
+    else setTimeout(() => { if (alive) { try { draw(0); } catch (e) { /* */ } } }, 60);
+  }
+  const go = () => { if (!raf && alive) { last = 0; raf = requestAnimationFrame(frame); } };
+  for (const ev of ["play", "playing", "seeked", "loadedmetadata"]) m.addEventListener(ev, go);
+  m.addEventListener("pause", () => setTimeout(() => { if (alive) draw(0); }, 120));
+  new ResizeObserver(() => { if (alive) { try { draw(0); } catch (e) { /* */ } } }).observe(cv);
+  requestAnimationFrame(() => { try { draw(0); } catch (e) { /* */ } });
+  return { stop() { alive = false; if (raf) cancelAnimationFrame(raf); } };
 }
 
 /* Zoom com Ctrl + roda (100% a 800%, centrado no cursor); com zoom, arrastar move a imagem e o duplo clique volta ao
@@ -1464,7 +1559,8 @@ function mountPlayer(box, it, { theater = false } = {}) {
   ctl.toggle = toggle; ctl.seekBy = seekBy; ctl.setVol = setVol; ctl.setRate = setRate;
   ctl.mute = () => { m.muted = PL.muted = !m.muted; paintVol(); flashHint(m.muted ? "Sem som" : "Com som"); };
   ctl.faster = (d) => { const i = RATES.indexOf(m.playbackRate); setRate(RATES[Math.max(0, Math.min(RATES.length - 1, (i < 0 ? 3 : i) + d))]); };
-  ctl.destroy = () => { alive = false; clearTimeout(idleT); try { m.pause(); m.removeAttribute("src"); m.load(); } catch { /* */ } if (S.player === ctl) S.player = null; };
+  const viz = m.tagName === "AUDIO" ? AudioViz(box, m, it) : null;
+  ctl.destroy = () => { alive = false; clearTimeout(idleT); if (viz) viz.stop(); try { m.pause(); m.removeAttribute("src"); m.load(); } catch { /* */ } if (S.player === ctl) S.player = null; };
   paint(); paintVol(); paintRate(); box.classList.add("awake");
   return ctl;
 }
@@ -2230,7 +2326,7 @@ async function openSettings(tab = "geral") {
       <div class="field"><label>Token de conexão</label><div class="with-btn"><input class="input mono" readonly value="${esc(s.token)}" id="tok"><button class="btn" data-x="copy-token">Copiar</button></div></div></div>
       <div class="dim" style="font-size:12px">A comunicação acontece apenas neste computador. Mudança de porta vale ao reabrir o Vortex.</div>`,
     aparencia: `<div class="section-title">COR DO TEMA</div>
-      <div class="dim" style="font-size:12px;margin:-4px 0 10px">Muda na hora: botões, barra do painel, players, logo e o ícone do Vortex na bandeja, na janela e nos atalhos.</div>
+      <div class="dim" style="font-size:12px;margin:-4px 0 10px">Muda na hora os botões, a barra do painel, os players e o logo. O ícone do Vortex no Windows (barra de tarefas e atalhos) continua o mesmo.</div>
       <div class="theme-chips" role="radiogroup" aria-label="Cor do tema">${THEME_PALETTE.map(([n, c]) => `<button type="button" class="theme-chip" role="radio" data-theme="${c}" aria-checked="${themeHex(s.theme_color) === c}" style="--c:${c}"><i></i><span>${n}</span></button>`).join("")}
         <label class="theme-chip custom" title="Outra cor"><input type="color" data-theme-custom value="${esc(themeHex(s.theme_color))}" aria-label="Outra cor"><i></i><span>Outra cor</span></label></div>
       <div class="section-title">DESEMPENHO</div>
@@ -2272,8 +2368,13 @@ async function openSettings(tab = "geral") {
   m.el.addEventListener("input", (e) => { const k = e.target.dataset.k; const out = k && $(`[data-out="${k}"]`, m.el); if (out) out.textContent = `${num(+e.target.value)} s`; });
   // cor do tema: aplica na hora (a gravação e o ícone do Windows esperam o usuário parar de arrastar no seletor)
   let themeT = 0;
+  // arrastando no seletor livre chegam dezenas de cores por segundo: a interface repinta no máximo ~10 vezes por
+  // segundo e a cor só é gravada quando o arraste para (nada de trabalho pesado a cada passo)
+  let themePending = "", themeTick = 0;
   function pickTheme(c) {
-    c = themeHex(c); S.settings.theme_color = c; s.theme_color = c; applyTheme(c);
+    c = themeHex(c); S.settings.theme_color = c; s.theme_color = c;
+    themePending = c;
+    if (!themeTick) themeTick = setTimeout(() => { themeTick = 0; applyTheme(themePending); }, 90);
     $$("[data-theme]", m.el).forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === c)));
     const cu = $("[data-theme-custom]", m.el); if (cu && cu.value !== c) cu.value = c;
     clearTimeout(themeT); themeT = setTimeout(() => call("theme_apply", c), 450);

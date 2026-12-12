@@ -8,7 +8,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, engine_update, log, winapi
+from . import APP_NAME, engine_update, log, theme, winapi
 from .utils import open_path, resource_path, reveal_in_folder, set_autostart
 
 logger = log.get_logger("janela")
@@ -200,6 +200,13 @@ class Api:
     def first_run_done(self):
         self._s.set("first_run_done", True)
         return True
+
+    def theme_apply(self, color):
+        """Cor de tema: grava e repinta bandeja, janela e atalhos (em segundo plano)."""
+        c = theme.clean(color)
+        self._s.set("theme_color", c)
+        threading.Thread(target=self._app.apply_theme, args=(c, True), name="theme", daemon=True).start()
+        return c
 
     # extensão
     def pair_answer(self, req_id, allowed):
@@ -595,8 +602,29 @@ class DesktopApp:
             if not self._hwnd:
                 self._hwnd = hwnd
                 threading.Thread(target=self._watchdog, name="watchdog", daemon=True).start()
+                threading.Thread(target=self.apply_theme, args=(self.service.settings.get("theme_color"),),
+                                 name="theme", daemon=True).start()
         except Exception:  # noqa: BLE001
             pass
+
+    def apply_theme(self, color, shortcuts: bool = False):
+        """Ícone na cor do tema: bandeja e janela sempre; atalhos quando a cor muda (ou ainda apontam para outra)."""
+        c = theme.clean(color)
+        try:
+            ico = theme.icon_file(c)
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            if self.tray:
+                self.tray.icon = theme.tinted(c)
+        except Exception:  # noqa: BLE001
+            pass
+        winapi.set_window_icon(self._hwnd, str(ico))
+        if shortcuts or self.service.settings.get("theme_icon_applied") != c:
+            if c == theme.DEFAULT and not self.service.settings.get("theme_icon_applied"):
+                return   # cor padrão e atalhos nunca mexidos: ficam com o ícone do instalador
+            theme.update_shortcuts(ico)
+            self.service.settings.set("theme_icon_applied", c)
 
     def _ui_worker(self):
         while True:
@@ -828,9 +856,12 @@ class DesktopApp:
         except Exception:  # noqa: BLE001
             return
         try:
-            image = Image.open(resource_path("assets/vortex.png"))
-        except OSError:
-            return
+            image = theme.tinted(self.service.settings.get("theme_color"))
+        except Exception:  # noqa: BLE001
+            try:
+                image = Image.open(resource_path("assets/vortex.png"))
+            except OSError:
+                return
         m = self.service.manager
 
         def new_download(icon=None, item=None):

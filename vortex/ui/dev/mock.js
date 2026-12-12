@@ -78,6 +78,7 @@
     settings_get: () => ok(JSON.parse(JSON.stringify(settings))),
     set_fullscreen: (on) => ok(!!on),
     settings_save: (v) => { Object.assign(settings, v); return ok(true); },
+    theme_apply: (c) => { settings.theme_color = c; (window.__calls = window.__calls || []).push(["theme_apply", c]); return ok(c); },
     probe: (url) => new Promise((res) => setTimeout(() => {
       if (url.includes("playlist")) return res({ ok: true, kind: "playlist", title: "Curso completo de fotografia", site: "Youtube", uploader: "Escola Foto", count: 6, source: url, page: url, choice: { quality: "1080", container: "mp4", category: "", always_best: false },
         entries: Array.from({ length: 6 }, (_, i) => ({ url: url + i, title: `Aula ${i + 1} — ${["Luz", "Composição", "Retrato", "Paisagem", "Noturna", "Edição"][i]}`, duration: 600 + i * 95, thumbnail: thumb(i * 50) })) });

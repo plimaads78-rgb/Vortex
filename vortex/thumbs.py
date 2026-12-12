@@ -16,6 +16,7 @@ log = get_logger("miniaturas")
 
 VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".ts", ".wmv", ".3gp"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
+AUDIO_EXT = {".mp3", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aac", ".wma"}
 WIDTH = 480
 
 
@@ -76,6 +77,13 @@ def make(item, ffmpeg: str | None) -> bool:
                 subprocess.run(cmd, capture_output=True, timeout=60,
                                creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0)
             return dest.exists()
+        if ext in AUDIO_EXT and ffmpeg:
+            # capa embutida no arquivo de áudio (ID3/MP4/FLAC): vira a miniatura da lista e a capa do player
+            cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-an", "-frames:v", "1",
+                   "-vf", f"scale='min({WIDTH},iw)':-2", str(dest)]
+            subprocess.run(cmd, capture_output=True, timeout=60,
+                           creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+            return dest.exists() and dest.stat().st_size > 0
     except Exception as e:  # noqa: BLE001
         log.info("miniatura local falhou (%s): %s", item.id, e)
     return False

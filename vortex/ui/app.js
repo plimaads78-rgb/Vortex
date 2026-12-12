@@ -101,7 +101,30 @@ function boot(api) {
     else if (!S.info.browsersAsked) openBrowsers();
   });
 }
-function applyLook() { document.body.classList.toggle("lite", !!S.settings.lite_effects); }
+function applyLook() { document.body.classList.toggle("lite", !!S.settings.lite_effects); applyTheme(S.settings.theme_color); applySide(); }
+
+/* ------------------------------------------------------------ cor de tema
+   Uma cor escolhida em Configurações › Aparência define o acento de tudo: botões, marcador neon, barra do painel,
+   players, logo. Tons claro, escuro e pálido são calculados a partir dela. */
+const THEME_PALETTE = [["Vermelho vivo", "#ff0011"], ["Vortex clássico", "#f0303d"], ["Rubi", "#e0115f"], ["Rosa neon", "#ff3d8b"],
+  ["Âmbar", "#ff7a00"], ["Violeta", "#9b5cff"], ["Azul elétrico", "#2f7bff"], ["Menta", "#14d39a"]];
+const THEME = { hex: "#ff0011", rgb: [255, 0, 17], hi: [255, 77, 90], lo: [150, 0, 10], pale: [255, 179, 185] };
+const hexRgb = (h) => { const n = parseInt(String(h).slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const cssRgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function themeHex(c) { c = String(c || "").trim().toLowerCase(); if (/^#[0-9a-f]{3}$/.test(c)) c = "#" + [...c.slice(1)].map((x) => x + x).join(""); return /^#[0-9a-f]{6}$/.test(c) ? c : "#ff0011"; }
+function applyTheme(color) {
+  const hex = themeHex(color), rgb = hexRgb(hex);
+  Object.assign(THEME, { hex, rgb, hi: mixRgb(rgb, [255, 255, 255], 0.3), lo: mixRgb(rgb, [0, 0, 0], 0.42), pale: mixRgb(rgb, [255, 255, 255], 0.62) });
+  const r = document.documentElement.style;
+  r.setProperty("--acc", hex); r.setProperty("--acc-rgb", rgb.join(", "));
+  r.setProperty("--acc-hi-rgb", THEME.hi.join(", ")); r.setProperty("--acc-lo-rgb", THEME.lo.join(", "));
+  r.setProperty("--acc-pale", cssRgb(THEME.pale));
+  // texto sobre a cor (botão primário): escuro em cores claras como âmbar e menta
+  const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  r.setProperty("--on-acc", lum > 0.62 ? "#0b0b0d" : "#fff");
+  NavWaves.wake();
+}
 window.addEventListener("pywebviewready", () => boot(window.pywebview.api));
 if (new URLSearchParams(location.search).has("mock")) {
   const s = document.createElement("script"); s.src = "dev/mock.js"; s.onload = () => boot(window.VortexMock); document.head.append(s);
@@ -139,6 +162,45 @@ const FILTERS = [
   ["all", "Todos", ""], ["downloading", "Baixando", "red"], ["queue", "Na fila", ""], ["scheduled", "Agendados", ""],
   ["completed", "Concluídos", "white"], ["error", "Com erro", "amber"],
 ];
+/* ícones da barra lateral (filtros e categorias) */
+const NAV_ICO = {
+  all: '<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
+  downloading: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+  queue: '<path d="M4 6h11"/><path d="M4 12h11"/><path d="M4 18h7"/><path d="m17 15 3 3-3 3"/>',
+  scheduled: '<rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/><path d="M12 13.5v3l2 1.2"/>',
+  completed: '<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16.2 9.5"/>',
+  error: '<path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4.2M12 17h.01"/>',
+  video: '<rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>',
+  doc: '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5M9 13h6M9 17h6"/>',
+  archive: '<rect x="3" y="3.5" width="18" height="5" rx="1.5"/><path d="M5 8.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5"/><path d="M10 12.5h4"/>',
+  app: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8.5h18M7 6h.01M10 6h.01"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+};
+function catIcon(name) {
+  const n = String(name).toLowerCase();
+  if (/v[ií]deo|film|movie/.test(n)) return NAV_ICO.video;
+  if (/m[uú]sic|[aá]udio|som|podcast/.test(n)) return NAV_ICO.music;
+  if (/imag|foto|gif|wallpaper/.test(n)) return NAV_ICO.image;
+  if (/doc|pdf|livro|texto/.test(n)) return NAV_ICO.doc;
+  if (/compact|zip|arquiv/.test(n)) return NAV_ICO.archive;
+  if (/program|app|instal|jogo/.test(n)) return NAV_ICO.app;
+  return NAV_ICO.folder;
+}
+const navIco = (d) => `<svg class="ni" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+/* barra lateral recolhida: só os ícones (Ctrl+B ou o botão ao lado da marca); o estado fica salvo */
+function applySide() {
+  const min = !!S.settings.side_collapsed;
+  document.body.classList.toggle("side-min", min);
+  const b = $("#side-toggle");
+  if (b) { b.setAttribute("aria-label", min ? "Mostrar a barra lateral (Ctrl+B)" : "Recolher a barra lateral (Ctrl+B)"); b.title = b.getAttribute("aria-label"); b.setAttribute("aria-expanded", String(!min)); }
+}
+function toggleSide() {
+  S.settings.side_collapsed = !S.settings.side_collapsed;
+  applySide(); call("settings_save", { side_collapsed: S.settings.side_collapsed });
+  setTimeout(() => { placeNavIndicators(); if (fitColumns()) renderList(); }, 260);
+}
 function matches(it, f) {
   if (f === "all") return true;
   if (f === "queue") return it.status === "queued" || it.status === "paused";
@@ -157,12 +219,12 @@ function renderNav() {
   if (navKey === S.navKey) return;   // nada mudou: não refaz a barra lateral (evita repintar o vidro)
   S.navKey = navKey;
   $("#nav-status").innerHTML = FILTERS.map(([k, label, dot]) => `
-    <button class="nav-item" type="button" data-f="${k}" aria-current="${S.filter === k}">
-      ${dot ? `<span class="dot ${dot}"></span>` : ""}<span>${label}</span><span class="count">${counts[k] || ""}</span></button>`).join("");
+    <button class="nav-item" type="button" data-f="${k}" aria-current="${S.filter === k}" title="${label}${counts[k] ? ` · ${counts[k]}` : ""}" ${dot ? `data-tone="${dot}"` : ""}>
+      ${navIco(NAV_ICO[k])}<span class="lbl">${label}</span><span class="count">${counts[k] || ""}</span></button>`).join("");
   const cats = S.info.categories || [];
   $("#nav-cats").innerHTML = cats.map((c) => {
     const n = byCat[c] || 0;
-    return `<button class="nav-item" type="button" data-f="cat:${esc(c)}" aria-current="${S.filter === "cat:" + c}"><span>${esc(c)}</span><span class="count">${n || ""}</span></button>`;
+    return `<button class="nav-item" type="button" data-f="cat:${esc(c)}" aria-current="${S.filter === "cat:" + c}" title="${esc(c)}${n ? ` · ${n}` : ""}">${navIco(catIcon(c))}<span class="lbl">${esc(c)}</span><span class="count">${n || ""}</span></button>`;
   }).join("");
   const conn = $("#conn"); conn.classList.toggle("on", S.paired);
   $("#conn-label").textContent = S.paired ? "Extensão conectada" : "Conectar o navegador";
@@ -186,8 +248,8 @@ const NavWaves = (() => {
   let raf = 0, lastT = 0, lastDraw = 0;
   const rnd = (a, b) => a + Math.random() * (b - a);
   const still = () => motionOff();
-  const STYLE = [   // cor, espessura, brilho, opacidade
-    ["#ff3d4b", 1.4, 7, 0.9], ["#ff8a93", 1, 4, 0.55], ["#f0303d", 0.8, 0, 0.35],
+  const STYLE = [   // cor (do tema), espessura, brilho, opacidade
+    ["hi", 1.4, 7, 0.9], ["pale", 1, 4, 0.55], ["rgb", 0.8, 0, 0.35],
   ];
   const line = (i) => ({ f: rnd(1.4, 3.8), a: rnd(0.14, 0.34), f2: rnd(5, 11), a2: rnd(0.03, 0.1), p: rnd(0, 6.28),
     s: rnd(1.1, 2.6) * (i % 2 ? -1 : 1), tf: 0, ta: 0, ta2: 0, t: 0, style: STYLE[i] });
@@ -205,7 +267,7 @@ const NavWaves = (() => {
     const st = state(el);
     st.on = !!item;
     if (item) {
-      const label = [...item.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("dot") && !c.classList.contains("count"));
+      const label = item.querySelector(".lbl");
       const count = item.querySelector(".count");
       const x0 = label ? label.offsetLeft + label.offsetWidth + 12 : 40;
       const x1 = count && count.textContent.trim() ? count.offsetLeft - 10 : item.clientWidth - 12;
@@ -236,7 +298,7 @@ const NavWaves = (() => {
         const y = h / 2 + env * h * (L.a * Math.sin(u * L.f * 6.2832 + L.p) + L.a2 * Math.sin(u * L.f2 * 6.2832 - L.p * 1.9));
         x ? g.lineTo(x0 + x, y) : g.moveTo(x0, y);
       }
-      g.globalAlpha = alpha; g.strokeStyle = color; g.lineWidth = lw; g.shadowColor = "rgba(240, 48, 61, .95)"; g.shadowBlur = glow;
+      g.globalAlpha = alpha; g.strokeStyle = cssRgb(THEME[color]); g.lineWidth = lw; g.shadowColor = cssRgb(THEME.rgb, 0.95); g.shadowBlur = glow;
       g.stroke();
     }
     g.globalAlpha = 1; g.shadowBlur = 0;
@@ -279,62 +341,131 @@ function focusItem() {
   if (sel && sel.status === "downloading") return sel;
   return S.items.filter((i) => i.status === "downloading").sort((a, b) => b.speed - a.speed)[0] || null;
 }
-/* ------------------------------------------------------------ painel: barras de aurora + blob
-   Barras que sobem e descem como uma aurora e um brilho ("blob") que segue o mouse com inércia.
-   Leve de propósito: as barras só animam transform (a placa de vídeo faz o trabalho, sem layout nem repintura a cada
-   quadro, sem desfoque ao vivo); o blob só calcula enquanto está se movendo e para sozinho quando chega. Com a janela
-   escondida nada roda; "Efeitos visuais leves" e "movimento reduzido" do Windows deixam tudo parado. */
+/* ------------------------------------------------------------ painel: barra "Luz líquida"
+   50 barras de vidro canelado; um brilho na cor do tema (o blob) nada por trás e acende as barras por onde passa.
+   O mouse conduz a luz (área de 190 px, força 2); ao sair, a luz fica onde parou e continua oscilando ali. Baixando,
+   as barras sobem e a luz percorre o progresso real do download. Canvas 2D (~0,4 ms por quadro): 60 quadros por segundo
+   com o mouse em cima, 30 no resto do tempo, nada com a janela escondida e um quadro parado em "Efeitos visuais leves"
+   ou no movimento reduzido do Windows. */
 const motionOff = () => document.body.classList.contains("lite") || matchMedia("(prefers-reduced-motion: reduce)").matches;
-const AURA = (() => {
-  const n = 18, out = [];
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;   // sempre o mesmo desenho
-  for (let i = 0; i < n; i++) {
-    const u = i / (n - 1);
-    // "montanha" com o pico sob o título, mais uma variação por barra
-    const k = Math.min(1, 0.42 + 0.58 * Math.exp(-((u - 0.36) ** 2) / 0.07) + (rnd() - 0.5) * 0.16);
-    // as últimas barras somem aos poucos (sem corte seco antes do cartão da direita)
-    const o = u < 0.5 ? 1 : Math.max(0.04, 1 - ((u - 0.5) / 0.5) ** 1.3);
-    out.push({ k: Math.max(0.3, k), o, v: 1 + Math.floor(rnd() * 4), d: 2.6 + rnd() * 2.8, l: -rnd() * 6 });
+const HeroBars = (() => {
+  const P = { bars: 50, inten: 3, speed: 2.45, radius: 190, force: 2, glow: 2.65, ribs: true, keep: true, reach: 0.45 };
+  const canvas = document.createElement("canvas");
+  canvas.className = "hbars"; canvas.setAttribute("aria-hidden", "true");
+  const ctx = canvas.getContext("2d");
+  const S = { W: 0, H: 0, h: [], b: [], seed: [], mx: -999, my: 0, hover: 0, hoverT: 0, moved: 0, blobX: 0, blobY: 0, rib: null, ribW: 0,
+    t: 0, prog: -1, dl: false, over: false, raf: 0, last: 0, lastDraw: 0 };
+  const tau = Math.PI * 2;
+  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+  function fit() {
+    const r = canvas.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1);
+    if (!r.width || !r.height) return;
+    S.W = r.width; S.H = r.height; canvas.width = Math.round(r.width * k); canvas.height = Math.round(r.height * k);
+    ctx.setTransform(k, 0, 0, k, 0, 0); S.rib = null;
+    if (!S.blobX) { S.blobX = S.W * 0.3; S.blobY = S.H * 0.55; }
   }
-  return out;
-})();
-const heroBackHTML = () => `<div class="aura" aria-hidden="true">${AURA.map((b) =>
-  `<span style="--k:${b.k.toFixed(3)};opacity:${b.o.toFixed(2)}"><i class="a${b.v}" style="animation-duration:${b.d.toFixed(2)}s;animation-delay:${b.l.toFixed(2)}s"></i></span>`).join("")}</div>
-  <div class="flutes"></div><div class="fade"></div><div class="blob" aria-hidden="true" style="${HeroBlob.style()}"><i></i><b></b></div>`;
-const HeroBlob = (() => {
-  // O mouse só define o alvo (no máximo ~12 vezes por segundo); o caminho até lá é uma transição de transform, feita
-  // pela placa de vídeo — por isso o blob segue com inércia sem custar um cálculo por quadro.
-  let tx = NaN, ty = NaN, last = 0, timer = 0, over = false, rect = null;
-  const rest = (r) => [r.width * 0.3, r.height * 0.24];   // parado: onde ficava o brilho fixo de antes
-  const box = () => rect || (rect = $("#hero")?.getBoundingClientRect() || null);
-  const css = () => (Number.isNaN(tx) ? "" : `transform:translate3d(${tx.toFixed(0)}px,${ty.toFixed(0)}px,0)`);
-  function apply(slow) {
-    const el = $("#hero .blob"); if (!el || Number.isNaN(tx)) return;
-    el.style.transitionDuration = slow ? "1.1s" : "";
-    el.style.transform = `translate3d(${tx.toFixed(0)}px,${ty.toFixed(0)}px,0)`;
-    el.classList.toggle("near", over);
+  function ensure(n) {
+    if (S.h.length === n) return;
+    let seed = 7;
+    const r = () => ((seed = seed * 16807 % 2147483647) - 1) / 2147483646;
+    S.h = Array(n).fill(0.3); S.b = Array(n).fill(1);
+    S.seed = Array.from({ length: n }, () => r());
   }
-  function aim(e) {
-    const r = box(); if (!r) return;
-    const follow = !!e && !motionOff();
-    if (follow) { tx = e.clientX - r.left; ty = e.clientY - r.top; } else [tx, ty] = rest(r);
-    over = follow;
-    clearTimeout(timer);
-    const now = performance.now(), wait = 80 - (now - last);
-    if (!follow || wait <= 0) { last = now; apply(!follow); }
-    else timer = setTimeout(() => { last = performance.now(); apply(false); }, wait);
+  function draw(dt) {
+    const { W, H } = S, n = P.bars;
+    if (!W || !H) return;
+    ensure(n);
+    const dl = S.dl, energy = P.inten, sp = P.speed * (dl ? 1.3 : 1);
+    S.t += dt * sp; const T = S.t;
+    S.hover += (S.hoverT - S.hover) * (1 - Math.exp(-dt * 5));
+    const c = THEME.rgb, light = mixRgb(c, [255, 255, 255], 0.45), deep = mixRgb(c, [0, 0, 0], 0.6);
+    const bw = W / n, gap = Math.max(1, bw * 0.06);
+    // sem mouse: a luz passeia devagar; com o mouse parado, oscila em volta do último ponto
+    const wx = (0.28 + 0.18 * Math.sin(T * 0.23)) * W, wy = H * (0.55 + 0.2 * Math.sin(T * 0.31));
+    const still = performance.now() - S.moved > 600;
+    const ex = S.mx + (still ? 30 * Math.sin(T * 0.45) : 0), ey = S.my + (still ? 16 * Math.sin(T * 0.63) : 0);
+    const tx = S.hover > 0.05 ? ex : wx, ty = S.hover > 0.05 ? ey : wy;
+    const follow = 1 - Math.exp(-dt * 3.2);
+    S.blobX += (tx - S.blobX) * follow; S.blobY += (ty - S.blobY) * follow;
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+    const ease = 1 - Math.exp(-dt * 6);
+    // a luz do progresso: posição real do download (ou varredura quando o tamanho é desconhecido)
+    let prog = -1;
+    if (dl) prog = S.prog >= 0 ? S.prog : (T / 14 / sp) % 1.05;
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * bw, u = x / W, nz = S.seed[i];
+      const env = 0.55 + 0.45 * Math.exp(-((u - 0.33) ** 2) / 0.06);
+      const base = 0.3 + 0.1 * Math.sin(tau * (1.1 * u - 0.07 * T)) + 0.05 * Math.sin(tau * (3 * u + 0.13 * T)) + nz * 0.03;
+      const g = Math.exp(-(((x - S.blobX) / P.radius) ** 2));
+      const target = Math.max(0.04, Math.min(0.98, (base * env + P.force * 0.5 * g) * energy));
+      S.h[i] += (target - S.h[i]) * ease;
+      let bri = 1 + P.glow * 0.9 * g;
+      if (prog >= 0) { const d = u - prog; bri += d < 0 ? 0.35 : 0; bri += 0.9 * Math.exp(-((d / 0.04) ** 2)); }
+      S.b[i] += (bri - S.b[i]) * ease;
+      const fade = u < 0.5 ? 1 : 1 - (1 - P.reach) * Math.min(1, (u - 0.5) / 0.3);
+      const top = H - S.h[i] * H, B = S.b[i];
+      const gr = ctx.createLinearGradient(0, top, 0, H);
+      gr.addColorStop(0, rgba(deep, 0));
+      gr.addColorStop(0.35, rgba(c, 0.22 * B * fade));
+      gr.addColorStop(0.8, rgba(c, 0.55 * Math.min(1.6, B) * fade));
+      gr.addColorStop(1, rgba(light, 0.8 * Math.min(1.4, B) * fade));
+      ctx.fillStyle = gr;
+      ctx.fillRect(i * bw + gap / 2, top, bw - gap, H - top);
+    }
+    // luz por dentro das barras (só onde há barra), vívida na cor do tema
+    ctx.globalCompositeOperation = "source-atop";
+    const la = 0.6 * P.glow, lx = S.blobX, ly = S.blobY;
+    const hot = mixRgb(c, [255, 255, 255], 0.16), rg = ctx.createRadialGradient(lx, ly, 0, lx, ly, P.radius * 1.35);
+    rg.addColorStop(0, rgba(hot, la)); rg.addColorStop(0.32, rgba(c, la * 0.9)); rg.addColorStop(0.7, rgba(c, la * 0.35)); rg.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    // vidro canelado: sombra nas bordas de cada barra
+    if (P.ribs) {
+      if (!S.rib || S.ribW !== bw) {
+        const o = document.createElement("canvas"); o.width = Math.max(2, Math.round(bw)); o.height = 2; const oc = o.getContext("2d");
+        const hg = oc.createLinearGradient(0, 0, o.width, 0);
+        hg.addColorStop(0, "rgba(0,0,0,.5)"); hg.addColorStop(0.3, "rgba(0,0,0,0)"); hg.addColorStop(0.55, "rgba(255,255,255,.12)"); hg.addColorStop(1, "rgba(0,0,0,.45)");
+        oc.fillStyle = hg; oc.fillRect(0, 0, o.width, 2); S.rib = ctx.createPattern(o, "repeat"); S.ribW = bw;
+      }
+      ctx.fillStyle = S.rib; ctx.fillRect(0, 0, W, H);
+    }
+    // halo suave atrás das barras, nos vãos
+    ctx.globalCompositeOperation = "destination-over";
+    const ha = 0.24 * P.glow, hg2 = ctx.createRadialGradient(lx, ly, 0, lx, ly, P.radius * 1.6);
+    hg2.addColorStop(0, rgba(c, ha)); hg2.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = hg2; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  function frame(t) {
+    S.raf = 0;
+    if (document.hidden || !canvas.isConnected) return;
+    const dt = Math.min(0.1, (t - (S.last || t)) / 1000) || 0.016;
+    if (motionOff()) { S.last = t; draw(0.016); return; }   // um quadro parado
+    const every = S.over ? 15 : 32;   // 60 qps com o mouse em cima, ~30 no resto
+    if (t - S.lastDraw >= every) { S.last = t; S.lastDraw = t; draw(dt); }
+    S.raf = requestAnimationFrame(frame);
+  }
+  function wake() { if (!S.raf) { S.last = 0; S.raf = requestAnimationFrame(frame); } }
+  function mount(hero) {
+    if (canvas.parentNode !== hero) hero.prepend(canvas);
+    fit(); wake();
   }
   function bind() {
     const h = $("#hero"); if (!h) return;
-    h.addEventListener("pointerenter", () => { rect = null; }, { passive: true });
-    h.addEventListener("pointermove", aim, { passive: true });
-    h.addEventListener("pointerleave", () => aim(null));
-    new ResizeObserver(() => { rect = null; if (!over) aim(null); }).observe(h);
-    aim(null);
+    h.addEventListener("pointermove", (e) => {
+      const r = canvas.getBoundingClientRect();
+      S.mx = e.clientX - r.left; S.my = e.clientY - r.top; S.hoverT = 1; S.moved = performance.now(); S.over = true;
+    }, { passive: true });
+    h.addEventListener("pointerleave", () => { S.over = false; if (!P.keep) S.hoverT = 0; });
+    new ResizeObserver(() => { fit(); if (motionOff()) wake(); }).observe(h);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+    matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", wake);
   }
-  return { bind, style: css };
+  // estado do painel: baixando (com progresso 0–1, ou -1 quando o tamanho é desconhecido) ou parado
+  function setState(dl, prog = -1) { S.dl = !!dl; S.prog = dl ? prog : -1; }
+  return { bind, mount, setState, wake };
 })();
+const heroBackHTML = () => `<div class="fade"></div>`;
 
 function renderHero() {
   const hero = $("#hero"), it = focusItem();
@@ -342,11 +473,10 @@ function renderHero() {
   if (key !== S.heroKey) {
     S.heroKey = key; hero.classList.toggle("idle", !it);
     hero.innerHTML = it ? heroActiveHTML(it) : heroIdleHTML();
+    HeroBars.mount(hero);
     $("#open-add").hidden = !it;   // sem downloads ativos, o painel já tem o "Novo download" (fica só ele)
   }
-  // energia das barras: calmas parado; mais altas conforme a velocidade do download
-  const energy = it ? Math.min(1, 0.8 + 0.2 * Math.min(1, (it.speed || 0) / 8e6)) : 0.74;
-  if (Math.abs((S.heroEnergy || 0) - energy) > 0.03) { S.heroEnergy = energy; hero.style.setProperty("--energy", energy.toFixed(2)); }
+  HeroBars.setState(!!it, it && it.total ? it.progress : -1);
   if (!it) return;
   const [v, u] = speedParts(it.speed);
   const ht = $("#h-title"); if (ht && ht.textContent !== it.name) ht.textContent = it.name;
@@ -387,7 +517,7 @@ function heroIdleHTML() {
       <div><div class="big">Cole um link<br>e o Vortex cuida do resto.</div></div></div>
     <div class="hero-right"><div class="drop">
       <div>Arraste um link para cá, pressione <kbd>Ctrl V</kbd> ou use o botão sobre os vídeos no navegador.</div>
-      <div style="display:flex;gap:8px"><button class="btn sm primary" type="button" data-act="add">Novo download</button>
+      <div style="display:flex;gap:8px"><button class="btn sm primary hero-add" type="button" data-act="add" title="Novo download (Ctrl+N)" aria-label="Novo download">${ico('<path d="M5 12h14"/><path d="M12 5v14"/>', 14, 2.6)}<span class="lbl">Novo download</span></button>
       ${S.paired ? "" : `<button class="btn sm" type="button" data-act="setup">Conectar o navegador</button>`}</div></div></div>
   </div>`;
 }
@@ -418,7 +548,10 @@ const COLS = {
   site: { label: "Site", w: "132px", sort: (i) => i.site || "" },
   quality: { label: "Qualidade", w: "126px", sort: (i) => i.quality || "" },
   folder: { label: "Pasta", w: "minmax(150px, .7fr)", min: 150, sort: (i) => i.path || "" },
+  // lista estreita (detalhes abertos): tamanho, status e hora juntos num bloco de duas linhas à direita
+  stack: { label: "Tamanho · status", w: "158px", sort: (i) => i.total || i.downloaded, cls: "rt" },
 };
+const STACKED = ["size", "status", "speed", "started", "finished"];
 const COL_DROP_ORDER = ["folder", "added", "site", "quality", "elapsed", "queue", "format", "started", "finished", "speed", "size", "progress", "status"];
 // o valor de cada coluna em texto (usado na linha abaixo do nome quando a coluna não cabe)
 function colText(c, it) {
@@ -453,6 +586,13 @@ function listPrefs() {
     sort: st.list_sort && COLS[st.list_sort.key] || (st.list_sort && st.list_sort.key === "added") ? st.list_sort : { key: "added", dir: "desc" },
   };
 }
+// "11/12 21:52" (hoje: só a hora)
+function fmtDoneAt(ts) {
+  if (!ts) return "Concluído";
+  const d = new Date(ts * 1000), now = new Date(), p = (n) => String(n).padStart(2, "0");
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return d.toDateString() === now.toDateString() ? `Hoje ${hm}` : `${p(d.getDate())}/${p(d.getMonth() + 1)} ${hm}`;
+}
 function colWidth(c) { const w = COLS[c].w; return COLS[c].min || parseInt(w, 10) || 100; }
 /* Calcula quais colunas cabem na largura atual da lista. */
 function fitColumns() {
@@ -470,9 +610,12 @@ function fitColumns() {
   const avail = (box.clientWidth || 1000) - 44 - (P.thumb ? P.thumb + 14 : 0);   // 34 px à esquerda: caixinha de seleção
   let cols = P.cols.slice();
   const total = () => COLS.name.min + cols.reduce((n, c) => n + colWidth(c) + 14, 0);
+  // não cabe tudo: tamanho, status e horários viram um bloco de duas linhas à direita (a direita não fica vazia
+  // e a esquerda não lota); o resto que ainda não couber vai para a linha abaixo do nome
+  if (total() > avail && P.cols.some((c) => STACKED.includes(c))) cols = [...P.cols.filter((c) => !STACKED.includes(c)), "stack"];
   for (const c of COL_DROP_ORDER) { if (total() <= avail) break; cols = cols.filter((x) => x !== c); }
-  // o que não cabe como coluna continua à vista: vai para a linha abaixo do nome (na ordem escolhida)
-  const hidden = P.cols.filter((c) => !cols.includes(c));
+  const stacked = cols.includes("stack");
+  const hidden = P.cols.filter((c) => !cols.includes(c) && !(stacked && STACKED.includes(c)));
   const hint = $("#cols-hint");
   if (hint) {
     hint.hidden = !hidden.length;
@@ -564,6 +707,7 @@ function makeRow(it) {
   row._cells = Object.fromEntries(S.cols.map((c) => [c, row.querySelector(`.c-${c}`)]));
   if (row._cells.progress) row._cells.progress.innerHTML = '<div class="bar-line"><b></b></div><span class="pct"></span>';
   if (row._cells.speed) row._cells.speed.innerHTML = '<span class="sp"></span><span class="eta"></span>';
+  if (row._cells.stack) row._cells.stack.innerHTML = '<b class="s1 mono"></b><span class="s2"></span>';
   return row;
 }
 function setText(el, v) { if (el && el.textContent !== v) el.textContent = v; }
@@ -574,7 +718,7 @@ function updateRow(row, it) {
   const th = row.querySelector(".thumb");
   if (th && (r.thumb !== it.thumbnail || r.name !== it.name)) {
     th.style.backgroundImage = it.thumbnail ? `url('${it.thumbnail.replace(/'/g, "%27")}')` : "";
-    th.textContent = it.thumbnail ? "" : (ext(it.name) || (it.kind === "video" ? "VÍDEO" : "ARQ"));
+    th.innerHTML = it.thumbnail ? "" : fileIconHTML(it, false);
     th.classList.toggle("playable", !!(it.media && /^(MP4|M4V|WEBM|MKV|MOV|MP3|M4A|OPUS|OGG|WAV|FLAC|GIF|JPG|JPEG|PNG|WEBP)$/.test(ext(it.name))));
     r.thumb = it.thumbnail; r.name = it.name;
   }
@@ -595,9 +739,26 @@ function updateRow(row, it) {
   if (C.format) setText(C.format, fmtOf(it));
   if (C.size) setText(C.size, it.status === "completed" || !it.total ? fmtSize(it.total) : `${fmtSize(it.downloaded)} / ${fmtSize(it.total)}`);
   if (C.progress) {
-    const pct = it.total || it.status === "completed" ? Math.round(it.progress * 100) : 0;
-    const b = C.progress.querySelector("b"); const w = `${(it.progress * 100).toFixed(1)}%`; if (b.style.width !== w) b.style.width = w;
-    setText(C.progress.querySelector(".pct"), it.total || it.status === "completed" ? `${pct}%` : "—");
+    // concluído: no lugar da barra cheia, a data e a hora em que terminou
+    const done = it.status === "completed";
+    if (C.progress.classList.contains("done") !== done) {
+      C.progress.classList.toggle("done", done);
+      C.progress.innerHTML = done ? '<span class="done-at"></span>' : '<div class="bar-line"><b></b></div><span class="pct"></span>';
+    }
+    if (done) { const v = `${I.check}<span>${esc(fmtDoneAt(it.completed))}</span>`; const d = C.progress.firstChild; if (d._v !== v) { d.innerHTML = v; d._v = v; } }
+    else {
+      const pct = it.total ? Math.round(it.progress * 100) : 0;
+      const b = C.progress.querySelector("b"); const w = `${(it.progress * 100).toFixed(1)}%`; if (b.style.width !== w) b.style.width = w;
+      setText(C.progress.querySelector(".pct"), it.total ? `${pct}%` : "—");
+    }
+  }
+  if (C.stack) {
+    const done = it.status === "completed";
+    setText(C.stack.querySelector(".s1"), done || !it.total ? fmtSize(it.total) || "—" : `${fmtSize(it.downloaded)} / ${fmtSize(it.total)}`);
+    const label = it.refreshPending ? "Aguardando link" : it.status === "downloading" ? [fmtSpeed(it.speed) || "…", fmtEta(it.eta)].filter(Boolean).join(" · ")
+      : done ? (C.progress ? it.statusLabel : fmtDoneAt(it.completed)) : it.statusLabel;
+    const v = `<span class="status st-${it.status}">${it.status === "completed" ? I.check : it.status === "paused" ? I.pause : it.status === "error" ? I.warn : it.status === "scheduled" ? I.clock : '<span class="dot"></span>'}${esc(label)}</span>`;
+    const s2 = C.stack.querySelector(".s2"); if (s2._v !== v) { s2.innerHTML = v; s2._v = v; }
   }
   if (C.speed) {
     setText(C.speed.querySelector(".sp"), it.status === "downloading" ? (fmtSpeed(it.speed) || "…") : "—");
@@ -621,8 +782,9 @@ function updateRow(row, it) {
 }
 
 /* ------------------------------------------------------------ seleção múltipla
-   Clique: um item (abre os detalhes). Ctrl+clique ou a caixinha: junta/tira da seleção. Shift+clique: intervalo.
-   Ctrl+A: todos da lista à vista. Esc: limpa. Com vários selecionados, a barra de ações vale para todos. */
+   Clique: um item (abre os detalhes). Ctrl+clique ou a caixinha: junta/tira da seleção. Shift+clique: intervalo
+   (Ctrl+Shift+clique soma o intervalo ao que já estava marcado). Com itens marcados, o clique simples também junta/tira
+   (a seleção não some por engano). Teclado: Shift+↑/↓ estende, Ctrl+Espaço marca/desmarca, Ctrl+A todos, Esc limpa. */
 function paintPick(el, it) {
   const picked = S.multi.has(it.id);
   el.setAttribute("aria-selected", picked || S.selected === it.id); el.dataset.status = it.status;
@@ -667,7 +829,8 @@ function renderSelBar() {
   const RESTART = ico('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.3"/><path d="M3.5 3.8v4.5H8"/>', 15, 1.9);
   const b = (k, icon, label, count, cls = "") => `<button class="btn sm ${cls}" type="button" data-bulk="${k}" title="${label}${count && count !== n ? ` (${count})` : ""}" aria-label="${label}" ${count === 0 ? "disabled" : ""}>${icon}<span class="lbl">${label}</span>${count && count !== n ? `<span class="mono cnt">${count}</span>` : ""}</button>`;
   bar.innerHTML = `<b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
-    ${n < total ? `<button class="btn sm ghost" type="button" data-bulk="all" title="Selecionar todos (Ctrl+A)">Todos <span class="mono">${total}</span></button>` : ""}
+    ${n < total ? `<button class="btn sm ghost" type="button" data-bulk="all" title="Selecionar todos desta lista (Ctrl+A)">Selecionar todos <span class="mono">${total}</span></button>`
+      : `<button class="btn sm ghost" type="button" data-bulk="none" title="Desmarcar todos (Esc)">Desmarcar todos</button>`}
     <span class="grow"></span>
     ${b("start", I.play, "Iniciar", can.start)}${b("pause", I.pause, "Pausar", can.pause)}${b("restart", RESTART, "Baixar de novo", can.restart)}
     ${b("move", MI.move, "Mover…", n)}${b("copy", I.link, "Copiar links", n)}${b("remove", I.trash, "Excluir…", n, "danger")}
@@ -678,7 +841,7 @@ async function bulk(action) {
   const ids = (f) => items.filter(f).map((i) => i.id);
   switch (action) {
     case "all": return pickAll(true);
-    case "clear": return pickAll(false);
+    case "clear": case "none": return pickAll(false);
     case "start": return call("start", ids((i) => ["paused", "error", "queued", "scheduled"].includes(i.status)));
     case "pause": return call("pause", ids((i) => ["downloading", "queued"].includes(i.status)));
     case "restart": return call("restart", ids((i) => i.status !== "downloading"));
@@ -903,6 +1066,7 @@ const ERROR_ACTIONS = {
 function renderDrawer() {
   const dr = $("#drawer"), it = S.selected && S.byId.get(S.selected);
   dr.classList.toggle("open", !!it);
+  document.body.classList.toggle("with-drawer", !!it);
   if (!it) { S.drawerKey = ""; if (S.drawerPlayer) { S.drawerPlayer.destroy(); S.drawerPlayer = null; } return; }
   const key = [it.id, it.status, it.errorCode, it.refreshPending, it.thumbnail, it.name, it.path].join("|");
   if (key !== S.drawerKey) {
@@ -910,6 +1074,7 @@ function renderDrawer() {
     if (S.drawerPlayer) { S.drawerPlayer.destroy(); S.drawerPlayer = null; }
     $("#drawer-in").innerHTML = drawerHTML(it);
     S.drawerPlayer = mountPlayer($("#drawer-in .player.vxp"), it);
+    if (!S.drawerPlayer) mountImage($('#drawer-in .player[data-kind="image"]'));
     if (S.drawerPlayer && S.autoplay) { S.drawerPlayer.media.play().catch(() => {}); S.player = S.drawerPlayer; }
     S.autoplay = false;
     fitPlayer($("#drawer-in .player"));
@@ -921,7 +1086,7 @@ function renderDrawer() {
     : it.total ? `${fmtSize(it.downloaded)} de ${fmtSize(it.total)} (${Math.round(it.progress * 100)}%)` : "";
 }
 function drawerHTML(it) {
-  const prev = playerHTML(it) || (it.thumbnail ? `<div class="preview" style="background-image:url('${esc(it.thumbnail)}')"></div>` : `<div class="preview">${esc(ext(it.name) || "ARQUIVO")}</div>`);
+  const prev = playerHTML(it) || (it.thumbnail ? `<div class="preview" style="background-image:url('${esc(it.thumbnail)}')"></div>` : fileIconHTML(it));
   const facts = [
     ["Status", it.refreshPending ? "Aguardando link novo" : it.statusLabel],
     it.kind === "video" ? ["Qualidade", qualityLabel(it)] : ["Conexões", String(it.connections)],
@@ -1017,6 +1182,33 @@ const PI = {
 const rateLabel = (r) => `${String(r).replace(".", ",")}×`;
 const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
 
+/* Arquivos sem prévia: ícone da família (compactado, programa, documento…) com a extensão em destaque. */
+const FILE_FAM = [
+  ["archive", "Compactado", /^(ZIP|RAR|7Z|TAR|GZ|BZ2|XZ|ZST|CAB|TGZ)$/, '<path d="M21 8v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8"/><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M10 12h4"/>', "#f5a524"],
+  ["app", "Programa", /^(EXE|MSI|MSIX|APPX|APK|BAT|CMD|JAR|DMG|DEB|RPM|APPIMAGE)$/, '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8.5h18M7 6h.01M10 6h.01M9 14l2 2 4-4"/>', "#5aa9ff"],
+  ["disk", "Imagem de disco", /^(ISO|IMG|VHD|VHDX|VMDK|BIN|CUE)$/, '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9"/>', "#b48cff"],
+  ["pdf", "PDF", /^(PDF)$/, '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5"/><path d="M8 15.5h8M8 12h5"/>', "#ff5b5b"],
+  ["sheet", "Planilha", /^(XLS|XLSX|ODS|CSV|TSV|NUMBERS)$/, '<rect x="3.5" y="3" width="17" height="18" rx="2"/><path d="M3.5 9h17M3.5 15h17M10 3v18"/>', "#34c77b"],
+  ["slides", "Apresentação", /^(PPT|PPTX|ODP|KEY)$/, '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>', "#ff8a3d"],
+  ["doc", "Documento", /^(DOC|DOCX|ODT|RTF|TXT|MD|EPUB|MOBI|PAGES|LOG)$/, '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5M8 13h8M8 17h6"/>', "#6ea8ff"],
+  ["code", "Código", /^(JS|TS|PY|JSON|XML|HTML|CSS|C|CPP|H|CS|JAVA|GO|RS|PHP|SH|PS1|SQL|YML|YAML|INI)$/, '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>', "#14d39a"],
+  ["font", "Fonte", /^(TTF|OTF|WOFF|WOFF2)$/, '<path d="M4 20 10 4h1l6 16M6.5 14h8"/>', "#e8e8ec"],
+  ["torrent", "Torrent", /^(TORRENT)$/, '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', "#3ddc84"],
+  ["video", "Vídeo", /^(AVI|WMV|FLV|MPG|MPEG|3GP|TS|VOB|RM|RMVB|OGV)$/, '<rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/>', "#ff6b75"],
+  ["audio", "Áudio", /^(AAC|WMA|AIFF|AIF|MID|MIDI|AMR|APE|ALAC)$/, '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>', "#ff3d8b"],
+  ["image", "Imagem", /^(PSD|AI|SVG|TIF|TIFF|BMP|HEIC|AVIF|ICO|RAW|CR2|NEF|DNG|EPS)$/, '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>', "#ffd28a"],
+];
+function fileFam(name) {
+  const e = ext(name);
+  const f = FILE_FAM.find(([, , re]) => re.test(e));
+  return f ? { key: f[0], label: f[1], path: f[3], color: f[4], ext: e } : { key: "file", label: "Arquivo", path: '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5"/>', color: "#c9c9cf", ext: e };
+}
+function fileIconHTML(it, big = true) {
+  const f = fileFam(it.name);
+  const svg = `<svg width="${big ? 46 : 15}" height="${big ? 46 : 15}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${big ? 1.5 : 2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${f.path}</svg>`;
+  return big ? `<div class="preview fileicon" style="--fc:${f.color}">${svg}<b>${esc(f.ext || "ARQUIVO")}</b><span>${f.label}</span></div>`
+    : `<span class="fi" style="--fc:${f.color}">${svg}<b>${esc(f.ext || (it.kind === "video" ? "VÍDEO" : "ARQ"))}</b></span>`;
+}
 function mediaKind(it) {
   if (!it || !it.media) return "";
   const e = ext(it.name);
@@ -1035,8 +1227,11 @@ function playerHTML(it, inTheater = false) {
   const poster = it.thumbnail && k === "video" ? ` poster="${esc(it.thumbnail)}"` : "";
   const tag = k === "video" ? `<video src="${esc(it.media)}" preload="metadata" playsinline${poster}></video>` : `<audio src="${esc(it.media)}" preload="metadata"></audio>`;
   const b = (p, icon, label, key = "", cls = "") => `<button type="button" class="${cls}" data-p="${p}" title="${label}${key ? ` (${key})` : ""}" aria-label="${label}">${icon}</button>`;
+  // áudio: a capa (do site ou a embutida no arquivo) ou, sem capa, um disco que gira enquanto toca
+  const art = k === "audio" ? (it.thumbnail ? `<div class="vxp-art cover" style="background-image:url('${esc(it.thumbnail)}')"></div>`
+    : `<div class="vxp-art disc" aria-hidden="true"><i></i></div>`) : "";
   return `<div class="player vxp ${k === "audio" ? "audio" : ""}" data-kind="${k}" tabindex="0" aria-label="Player: ${esc(it.name)}" ${k === "audio" && it.thumbnail ? `style="--art:url('${esc(it.thumbnail)}')"` : ""}>
-    ${tag}
+    ${tag}${art}
     ${k === "video" ? `<button class="vxp-big" type="button" data-p="play" aria-label="Reproduzir">${PI.big}</button>` : ""}
     <div class="vxp-ui">
       <div class="vxp-seek" role="slider" aria-label="Posição do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="buf"></i><i class="fill"></i><i class="knob"></i><span class="tip"></span></div>
@@ -1051,6 +1246,51 @@ function playerHTML(it, inTheater = false) {
     <div class="vxp-menu" role="menu" hidden></div>
     <div class="pl-err" hidden>Este formato não abre aqui. <button class="btn sm" type="button" data-act="open" data-id="${it.id}">Abrir no player do Windows</button></div>
   </div>`;
+}
+
+/* Zoom com Ctrl + roda (100% a 800%, centrado no cursor); com zoom, arrastar move a imagem e o duplo clique volta ao
+   ajuste. Vale para vídeo e imagem, nos detalhes e no player grande. Só transform: nada de layout a cada passo. */
+function makeZoom(box, el, hint) {
+  const Z = { z: 1, tx: 0, ty: 0 };
+  const lim = () => { const w = el.offsetWidth, h = el.offsetHeight; Z.tx = Math.min(0, Math.max(w * (1 - Z.z), Z.tx)); Z.ty = Math.min(0, Math.max(h * (1 - Z.z), Z.ty)); };
+  const apply = () => {
+    el.style.transformOrigin = "0 0";
+    el.style.transform = Z.z === 1 ? "" : `translate(${Z.tx.toFixed(1)}px, ${Z.ty.toFixed(1)}px) scale(${Z.z.toFixed(3)})`;
+    box.classList.toggle("zoomed", Z.z > 1);
+  };
+  Z.wheel = (e) => {
+    // o retângulo já inclui o zoom atual: o ponto do conteúdo sob o cursor fica parado enquanto o zoom muda
+    const r = el.getBoundingClientRect(), z1 = Z.z, z2 = Math.max(1, Math.min(8, z1 * (e.deltaY < 0 ? 1.18 : 1 / 1.18)));
+    if (z2 === z1) return;
+    const px = (e.clientX - r.left) / z1, py = (e.clientY - r.top) / z1;
+    const bx = e.clientX - r.left + Z.tx, by = e.clientY - r.top + Z.ty;
+    Z.z = z2; Z.tx = z2 === 1 ? 0 : bx - px * z2; Z.ty = z2 === 1 ? 0 : by - py * z2;
+    lim(); apply(); hint && hint(`${Math.round(z2 * 100)}%`);
+  };
+  Z.pan = (dx, dy, start) => { Z.tx = start.tx + dx; Z.ty = start.ty + dy; lim(); apply(); };
+  Z.reset = () => { if (Z.z === 1) return false; Z.z = 1; Z.tx = 0; Z.ty = 0; apply(); hint && hint("100%"); return true; };
+  return Z;
+}
+function hintIn(box) {
+  return (text, ms = 700) => {
+    let h = box.querySelector(".vxp-hint");
+    if (!h) { h = document.createElement("div"); h.className = "vxp-hint"; box.append(h); }
+    h.textContent = text; h.classList.add("on"); clearTimeout(h._t); if (ms) h._t = setTimeout(() => h.classList.remove("on"), ms);
+    return h;
+  };
+}
+/* Imagem nos detalhes e no player grande: zoom, arrastar e duplo clique para voltar ao ajuste. */
+function mountImage(box, { theater = false } = {}) {
+  const img = box && box.querySelector("img"); if (!img) return null;
+  const Z = makeZoom(box, img, hintIn(box));
+  let pan = null;
+  box.addEventListener("wheel", (e) => { if (!e.ctrlKey && !theater) return; e.preventDefault(); Z.wheel(e); }, { passive: false });
+  img.addEventListener("pointerdown", (e) => { if (e.button || Z.z === 1) return; e.preventDefault(); pan = { x: e.clientX, y: e.clientY, tx: Z.tx, ty: Z.ty }; img.setPointerCapture(e.pointerId); box.classList.add("panning"); });
+  img.addEventListener("pointermove", (e) => { if (pan) Z.pan(e.clientX - pan.x, e.clientY - pan.y, pan); });
+  img.addEventListener("pointerup", () => { pan = null; box.classList.remove("panning"); });
+  img.addEventListener("dblclick", (e) => { e.stopPropagation(); if (!Z.reset() && theater) setFull(!(TH && TH.full)); });
+  img.draggable = false;
+  return { box, zoom: Z };
 }
 
 /* Liga os controles a um <video>/<audio> já na página. Devolve o controle do player (ou null). */
@@ -1125,7 +1365,7 @@ function mountPlayer(box, it, { theater = false } = {}) {
     const r = e.target.closest("[data-rate]");
     if (r) { e.stopPropagation(); setRate(+r.dataset.rate); ui.menu.hidden = true; return; }
     const b = e.target.closest("[data-p]");
-    if (!b) { if (e.target === m) { e.stopPropagation(); toggle(); } return; }
+    if (!b) { if (e.target === m || e.target.closest(".vxp-art")) e.stopPropagation(); return; }   // vídeo: os gestos abaixo cuidam do clique
     e.stopPropagation();
     const p = b.dataset.p;
     if (p === "play") toggle();
@@ -1143,7 +1383,73 @@ function mountPlayer(box, it, { theater = false } = {}) {
     if (o === "loop") m.loop = PL.loop = e.target.checked;
     if (o === "auto") PL.autoNext = e.target.checked;
   });
-  m.addEventListener("dblclick", (e) => { e.stopPropagation(); if (m.tagName !== "VIDEO") return; if (theater) setFull(!(TH && TH.full)); else openTheater(it.id, { at: m.currentTime, full: true }); });
+  /* Gestos de mouse no vídeo (estilo YouTube), por área: esquerda, centro e direita.
+     Clique: pausa/toca. Duplo clique na esquerda/direita: −10 s/+10 s (cada clique a mais soma 10 s); no centro: tela cheia.
+     Segurar na direita: 2× enquanto segura; segurar na esquerda: volta rápido. Roda: volume; Shift+roda: ±5 s;
+     Ctrl+roda: zoom. Nos detalhes, a roda só mexe no volume depois que o player foi clicado (a lista continua rolando). */
+  const hint = hintIn(box);
+  const Z = makeZoom(box, m, hint);
+  ctl.zoom = Z;
+  const fullToggle = () => { if (theater) setFull(!(TH && TH.full)); else openTheater(it.id, { at: m.currentTime, full: true }); };
+  if (m.tagName === "VIDEO") {
+    let clicks = 0, clickT = 0, holdT = 0, hold = null, pan = null, moved = false, down = null;
+    const zone = (x) => { const r = m.getBoundingClientRect(), u = (x - r.left) / r.width; return u < 1 / 3 ? "L" : u > 2 / 3 ? "R" : "C"; };
+    const startHold = (kind) => {
+      hold = { kind, rate: m.playbackRate, wasPaused: m.paused, iv: 0 };
+      if (kind === "fast") { m.playbackRate = 2; if (m.paused) m.play().catch(() => {}); hint("2×  ▶▶", 0); }
+      else { m.pause(); hint("◀◀  voltando", 0); hold.iv = setInterval(() => { m.currentTime = Math.max(0, m.currentTime - 0.5); paint(); }, 100); }
+      box.classList.add("holding");
+    };
+    const stopHold = () => {
+      if (!hold) return;
+      clearInterval(hold.iv);
+      if (hold.kind === "fast") { m.playbackRate = hold.rate; paintRate(); if (hold.wasPaused) m.pause(); }
+      else if (!hold.wasPaused) m.play().catch(() => {});
+      const h = box.querySelector(".vxp-hint"); if (h) h.classList.remove("on");
+      box.classList.remove("holding"); hold = null;
+    };
+    m.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      S.player = ctl; moved = false; down = { x: e.clientX, y: e.clientY };
+      try { m.setPointerCapture(e.pointerId); } catch { /* */ }
+      if (Z.z > 1) { pan = { x: e.clientX, y: e.clientY, tx: Z.tx, ty: Z.ty }; box.classList.add("panning"); return; }
+      const side = zone(e.clientX);
+      if (side !== "C") holdT = setTimeout(() => { if (!moved) startHold(side === "L" ? "rew" : "fast"); }, 420);
+    });
+    m.addEventListener("pointermove", (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) moved = true;
+      if (pan) Z.pan(e.clientX - pan.x, e.clientY - pan.y, pan);
+    });
+    const up = (e) => {
+      clearTimeout(holdT);
+      const wasPan = !!pan; pan = null; box.classList.remove("panning");
+      if (hold) { stopHold(); clicks = 0; return; }
+      if (!down || (wasPan && moved) || moved) { down = null; return; }
+      down = null;
+      const side = zone(e.clientX);
+      clicks++;
+      clearTimeout(clickT);
+      if (clicks === 1) { clickT = setTimeout(() => { clicks = 0; toggle(); }, 230); return; }
+      if (Z.z > 1) { Z.reset(); clicks = 0; return; }
+      if (side === "C") { clicks = 0; fullToggle(); return; }
+      seekBy(side === "L" ? -10 : 10);
+      clickT = setTimeout(() => { clicks = 0; }, 480);   // mais cliques seguidos: mais 10 s cada
+    };
+    m.addEventListener("pointerup", up);
+    // botão grande de play (vídeo pausado): o duplo clique nele também é tela cheia
+    box.querySelector(".vxp-big")?.addEventListener("dblclick", (e) => { e.stopPropagation(); fullToggle(); });
+    m.addEventListener("pointercancel", () => { clearTimeout(holdT); stopHold(); pan = null; down = null; });
+    m.addEventListener("contextmenu", () => { clearTimeout(holdT); stopHold(); });
+  }
+  box.addEventListener("wheel", (e) => {
+    if (e.target.closest(".vxp-menu")) return;
+    if (e.ctrlKey) { if (m.tagName !== "VIDEO") return; e.preventDefault(); Z.wheel(e); return; }
+    if (!theater && S.player !== ctl) return;   // nos detalhes: só depois de clicar no player
+    e.preventDefault();
+    const d = e.deltaY || e.deltaX;
+    if (e.shiftKey) seekBy(d < 0 ? 5 : -5);
+    else setVol(m.volume + (d < 0 ? 0.05 : -0.05));
+  }, { passive: false });
   box.addEventListener("pointermove", wake);
   box.addEventListener("pointerdown", () => { S.player = ctl; });
   box.addEventListener("focusin", () => { S.player = ctl; });
@@ -1188,7 +1494,6 @@ function openTheater(id, { at = 0, play = true, full = false } = {}) {
     const el = document.createElement("div");
     el.className = "theater awake"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
     el.innerHTML = `<div class="th-top"><div class="th-t"><b></b><span></span></div>
-      <button class="btn sm ghost th-full" type="button" data-th="full"></button>
       <button class="btn sm ghost th-x" type="button" data-th="close" title="Fechar o player (Esc)">${I.close}<span>Fechar player</span></button></div>
       <div class="th-stage"></div>`;
     document.body.append(el);
@@ -1217,6 +1522,7 @@ function loadTheater(id, { at = 0, play = true } = {}) {
   stage.innerHTML = playerHTML(it, true);
   const box = stage.firstElementChild;
   TH.ctl = mountPlayer(box, it, { theater: true });
+  if (!TH.ctl) mountImage(box, { theater: true });
   if (TH.ctl) {
     const v = TH.ctl.media;
     if (at) v.addEventListener("loadedmetadata", () => { v.currentTime = at; }, { once: true });
@@ -1227,9 +1533,6 @@ function loadTheater(id, { at = 0, play = true } = {}) {
 }
 function paintFullBtn() {
   if (!TH) return;
-  const b = TH.el.querySelector(".th-full");
-  b.innerHTML = TH.full ? `${PI.unfull}<span>Sair da tela cheia</span>` : `${PI.full}<span>Tela cheia</span>`;
-  b.title = TH.full ? "Sair da tela cheia (Esc ou F)" : "Tela cheia (F)";
   const pf = TH.ctl && TH.ctl.box.querySelector('[data-p="full"]');
   if (pf) { pf.innerHTML = TH.full ? PI.unfull : PI.full; pf.setAttribute("aria-label", TH.full ? "Sair da tela cheia" : "Tela cheia"); pf.title = TH.full ? "Sair da tela cheia (F)" : "Tela cheia (F)"; }
 }
@@ -1238,6 +1541,7 @@ async function setFull(on) {
   TH.full = !!on;
   TH.el.classList.toggle("full", TH.full);
   paintFullBtn();
+  if (TH.full) { const box = TH.el.querySelector(".th-stage > .player"); if (box) hintIn(box)("Esc, F ou duplo clique para sair", 1600); }
   await call("set_fullscreen", TH.full);
 }
 function closeTheater() {
@@ -1291,7 +1595,8 @@ function renderStatus() {
   $("#sb-game").hidden = !S.game;
   $("#sb-sched").hidden = !(S.schedule && S.schedule.enabled && !S.schedule.inside);
   const e = S.engine || {};
-  $("#sb-engine").textContent = e.pending ? `Motor de vídeo ${e.pending} pronto · reabra o Vortex para usar` : e.active ? `Motor de vídeo ${e.active}` : "";
+  $("#sb-app").textContent = S.info.version ? `Vortex ${S.info.version}` : "Vortex";
+  $("#sb-engine").textContent = e.pending ? ` · motor ${e.pending} pronto, reabra para usar` : e.active ? ` · motor ${e.active}` : "";
   $("#sb-folder").textContent = S.folder ? `Salvando em ${S.folder}` : "";
 }
 
@@ -1863,7 +2168,7 @@ function tgPane(el) {
 async function openSettings(tab = "geral") {
   const s = await call("settings_get"); if (!s) return;
   const info = (await call("info")) || S.info;
-  const TABS = [["geral", "Geral"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["redes", "Redes sociais"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["telegram", "Telegram"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
+  const TABS = [["geral", "Geral"], ["aparencia", "Aparência"], ["videos", "Vídeos"], ["organizacao", "Organização"], ["redes", "Redes sociais"], ["avisos", "Notificações"], ["navegador", "Navegador"], ["telegram", "Telegram"], ["agenda", "Agendador"], ["avancado", "Avançado"]];
   const sw = (key, title, desc = "") => `<label class="switch"><span class="txt"><b>${title}</b>${desc ? `<span>${desc}</span>` : ""}</span><input type="checkbox" data-k="${key}" ${s[key] ? "checked" : ""}></label>`;
   const sel = (key, opts, val) => `<select class="input" data-k="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const cats = Object.entries(s.categories || {});
@@ -1924,6 +2229,12 @@ async function openSettings(tab = "geral") {
       <div class="row2"><div class="field"><label>Porta local</label><input class="input mono" type="number" data-k="server_port" value="${s.server_port}"></div>
       <div class="field"><label>Token de conexão</label><div class="with-btn"><input class="input mono" readonly value="${esc(s.token)}" id="tok"><button class="btn" data-x="copy-token">Copiar</button></div></div></div>
       <div class="dim" style="font-size:12px">A comunicação acontece apenas neste computador. Mudança de porta vale ao reabrir o Vortex.</div>`,
+    aparencia: `<div class="section-title">COR DO TEMA</div>
+      <div class="dim" style="font-size:12px;margin:-4px 0 10px">Muda na hora: botões, barra do painel, players, logo e o ícone do Vortex na bandeja, na janela e nos atalhos.</div>
+      <div class="theme-chips" role="radiogroup" aria-label="Cor do tema">${THEME_PALETTE.map(([n, c]) => `<button type="button" class="theme-chip" role="radio" data-theme="${c}" aria-checked="${themeHex(s.theme_color) === c}" style="--c:${c}"><i></i><span>${n}</span></button>`).join("")}
+        <label class="theme-chip custom" title="Outra cor"><input type="color" data-theme-custom value="${esc(themeHex(s.theme_color))}" aria-label="Outra cor"><i></i><span>Outra cor</span></label></div>
+      <div class="section-title">DESEMPENHO</div>
+      <div>${sw("lite_effects", "Efeitos visuais leves", "Desliga o desfoque de vidro e as animações. Útil em notebooks no modo bateria ou com a placa de vídeo ocupada.")}</div>`,
     telegram: `<div id="tg-pane" class="tg-pane"><div class="skel" style="width:60%"></div></div>`,
     agenda: `<div>${sw("schedule_enabled", "Baixar a fila somente em um horário", "Fora da janela, os downloads da fila esperam. Os iniciados por você ou agendados com data exata não esperam.")}</div>
       <div class="row2"><div class="field"><label>Começar às</label><input class="input mono" type="time" data-k="schedule_start" value="${esc(s.schedule_start)}"></div>
@@ -1934,8 +2245,7 @@ async function openSettings(tab = "geral") {
     avancado: `<div class="field"><label>Data e hora gravadas no arquivo</label>${sel("timestamp_mode", [["download", "Momento em que o download terminou (recomendado)"], ["server", "Data original do servidor"]], s.timestamp_mode)}
       <div class="dim" style="font-size:12px">Com a primeira opção, o Explorer ordena os downloads exatamente na ordem em que chegaram.</div></div>
       <div>${sw("prefix_datetime", "Data e hora no início do nome", "Ex.: 2026-12-04 21-18-05 - arquivo.pdf")}
-      ${sw("engine_auto_update", "Atualizar o motor de vídeo sozinho", "Os sites mudam com frequência; o Vortex baixa a versão nova do yt-dlp e usa ao reabrir.")}
-      ${sw("lite_effects", "Efeitos visuais leves", "Desliga o desfoque de vidro e as animações. Útil em notebooks no modo bateria ou com a placa de vídeo ocupada.")}</div>
+      ${sw("engine_auto_update", "Atualizar o motor de vídeo sozinho", "Os sites mudam com frequência; o Vortex baixa a versão nova do yt-dlp e usa ao reabrir.")}</div>
       <div class="section-title">ATUALIZAÇÕES DO VORTEX</div>
       <div>${sw("update_auto_check", "Procurar versões novas sozinho", "A cada 6 horas. Nada é instalado sem a sua confirmação.")}</div>
       <div class="d-actions"><button class="btn sm" data-x="update-check">Procurar atualização agora</button><button class="btn sm" data-x="history">Histórico de versões</button><span class="dim" style="font-size:12px;align-self:center">Versão instalada: ${esc(info.version || "")}</span></div>
@@ -1960,11 +2270,21 @@ async function openSettings(tab = "geral") {
     <div class="modal-body">${TABS.map(([k]) => `<div class="pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${panes[k]}</div>`).join("")}</div>
     <div class="modal-foot"><span class="dim" style="font-size:12px">Arraste pelo título · redimensione pelo canto</span><span class="grow"></span><button class="btn ghost" data-x="close">Cancelar</button><button class="btn primary" data-x="save">Salvar</button></div>`, { cls: "wide settings", floating: "settings" });
   m.el.addEventListener("input", (e) => { const k = e.target.dataset.k; const out = k && $(`[data-out="${k}"]`, m.el); if (out) out.textContent = `${num(+e.target.value)} s`; });
+  // cor do tema: aplica na hora (a gravação e o ícone do Windows esperam o usuário parar de arrastar no seletor)
+  let themeT = 0;
+  function pickTheme(c) {
+    c = themeHex(c); S.settings.theme_color = c; s.theme_color = c; applyTheme(c);
+    $$("[data-theme]", m.el).forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === c)));
+    const cu = $("[data-theme-custom]", m.el); if (cu && cu.value !== c) cu.value = c;
+    clearTimeout(themeT); themeT = setTimeout(() => call("theme_apply", c), 450);
+  }
+  m.el.addEventListener("input", (e) => { if (e.target.matches("[data-theme-custom]")) pickTheme(e.target.value); });
   const stopTg = tgPane($("#tg-pane", m.el));
   const prevClose = m.close; m.close = () => { stopTg(); prevClose(); };
   m.el.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-tab]"); if (t) { $$("[data-tab]", m.el).forEach((b) => b.setAttribute("aria-selected", b === t)); $$("[data-pane]", m.el).forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.tab)); return; }
     const d = e.target.closest("[data-day]"); if (d) { d.setAttribute("aria-pressed", d.getAttribute("aria-pressed") !== "true"); return; }
+    const tc = e.target.closest("[data-theme]"); if (tc) return pickTheme(tc.dataset.theme);
     const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
     if (x === "close") return m.close();
     if (x === "pick-dir") { const f = await call("pick_folder"); if (f) $('[data-k="download_dir"]', m.el).value = f; }
@@ -2146,7 +2466,7 @@ function openSetup() {
 
 /* ------------------------------------------------------------ ligações fixas */
 function bindStatic() {
-  HeroBlob.bind();
+  HeroBars.bind();
   $("#open-add").addEventListener("click", () => openAdd());
   $("#open-palette").addEventListener("click", openPalette);
   $("#open-settings").addEventListener("click", () => openSettings());
@@ -2184,6 +2504,8 @@ function bindStatic() {
   $("#list").addEventListener("scroll", () => { if (S.hoverBox) { S.hoverThumb = null; hideHoverPreview(); } }, { passive: true });
   new ResizeObserver(() => { if (fitColumns()) renderList(); placeNavIndicators(); }).observe($("#list"));
   bindDrawerResize();
+  $("#side-toggle").addEventListener("click", (e) => { e.stopPropagation(); toggleSide(); });
+  $("#sb-ver").addEventListener("click", () => openHistory());
   document.querySelector(".side").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; S.filter = b.dataset.f; renderNav(); renderTop(); renderList(); });
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]"); if (b && !b.closest(".modal")) { e.stopPropagation(); return act(b.dataset.act, b.dataset.id, b); }
@@ -2192,9 +2514,9 @@ function bindStatic() {
     const row = e.target.closest(".row"); if (!row) return;
     const id = row.dataset.id;
     if (e.target.closest(".pick")) { e.stopPropagation(); return togglePick(id); }
-    if (e.ctrlKey || e.metaKey) { e.stopPropagation(); return togglePick(id, true); }
     if (e.shiftKey && (S.anchor || S.selected)) { e.stopPropagation(); return rangePick(id, e.ctrlKey || e.metaKey); }
-    if (S.multi.size) { S.multi.clear(); document.body.classList.remove("picking"); renderSelBar(); }
+    if (e.ctrlKey || e.metaKey) { e.stopPropagation(); return togglePick(id, true); }
+    if (S.multi.size) { e.stopPropagation(); return togglePick(id); }   // marcando: o clique simples junta/tira
     S.selected = id; S.anchor = id; S.drawerKey = ""; renderList(); renderDrawer(); row.focus();
   });
   // botão direito em qualquer parte da linha (ou do quadro): o mesmo menu do ⋯
@@ -2225,6 +2547,7 @@ function bindStatic() {
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return S.modal ? null : openPalette(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") { e.preventDefault(); return S.modal ? null : openAdd(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b" && !typing) { e.preventDefault(); return S.modal ? null : toggleSide(); }
     if (e.key === "Escape") { if (S.modal && S.modal.dismissable) return S.modal.close(); if (!S.modal && S.multi.size) return pickAll(false); if (!S.modal && S.selected) return act("close-drawer"); }
     if (S.modal || typing) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); return pickAll(true); }
@@ -2234,6 +2557,12 @@ function bindStatic() {
       return openItemMenu(S.selected, null, { x: r.left + 48, y: r.top + r.height / 2 });
     }
     const vis = visibleItems(); const i = vis.findIndex((x) => x.id === S.selected);
+    if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault(); const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+      if (n) { if (!S.anchor) S.anchor = S.selected || n.id; rangePick(n.id, false); S.rows.get(n.id)?.scrollIntoView({ block: "nearest" }); }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === " " && S.selected) { e.preventDefault(); return togglePick(S.selected); }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (n) { S.selected = n.id; renderList(); renderDrawer(); S.rows.get(n.id)?.scrollIntoView({ block: "nearest" }); } }
     const it = S.selected && S.byId.get(S.selected); if (!it) return;
     if (e.key === "Delete") confirmRemove([it.id]);

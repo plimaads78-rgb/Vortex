@@ -279,3 +279,20 @@ def open_extensions_page() -> str:
     except OSError:
         return ""
     return name
+
+
+def set_window_icon(hwnd: int, ico_path: str):
+    """Troca o ícone da janela e da barra de tarefas (cor do tema)."""
+    if not (IS_WIN and hwnd and ico_path):
+        return
+    try:
+        u = ctypes.windll.user32
+        u.LoadImageW.restype = wintypes.HANDLE
+        big = u.LoadImageW(None, str(ico_path), 1, 32, 32, 0x10)     # IMAGE_ICON, LR_LOADFROMFILE
+        small = u.LoadImageW(None, str(ico_path), 1, 16, 16, 0x10)
+        if big:
+            u.SendMessageTimeoutW(wintypes.HWND(hwnd), 0x0080, 1, wintypes.LPARAM(big), 0x0002, 500, None)    # WM_SETICON, ICON_BIG
+        if small:
+            u.SendMessageTimeoutW(wintypes.HWND(hwnd), 0x0080, 0, wintypes.LPARAM(small), 0x0002, 500, None)  # ICON_SMALL
+    except Exception:  # noqa: BLE001
+        pass

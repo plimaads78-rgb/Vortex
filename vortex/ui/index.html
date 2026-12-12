@@ -11,12 +11,13 @@
 
 <div class="app">
   <aside class="side" aria-label="Navegação">
-    <div class="brand"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>Vortex</div>
+    <div class="brand"><span class="logo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg></span><span class="lbl">Vortex</span>
+      <button class="side-toggle" id="side-toggle" type="button" aria-label="Recolher a barra lateral (Ctrl+B)" title="Recolher a barra lateral (Ctrl+B)" aria-expanded="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="18" height="17" rx="3"/><path d="M9 3.5v17"/><path d="m15.5 10-2 2 2 2"/></svg></button></div>
     <div class="nav-wrap"><span class="nav-ind" id="ind-status" aria-hidden="true"><span class="bar"></span></span><nav id="nav-status"></nav></div>
-    <div class="nav-label">CATEGORIAS</div>
+    <div class="nav-label"><span class="lbl">CATEGORIAS</span></div>
     <div class="nav-wrap"><span class="nav-ind" id="ind-cats" aria-hidden="true"><span class="bar"></span></span><nav id="nav-cats"></nav></div>
     <div class="side-foot">
-      <button class="conn" id="conn" type="button"><span class="dot"></span><span id="conn-label">Extensão não conectada</span></button>
+      <button class="conn" id="conn" type="button"><span class="dot"></span><span class="lbl" id="conn-label">Extensão não conectada</span></button>
     </div>
   </aside>
 
@@ -63,8 +64,8 @@
   <span class="badge" id="sb-game" hidden><span class="dot"></span>Modo jogo: novos downloads aguardando</span>
   <span class="badge" id="sb-sched" hidden><span class="dot"></span>Fora do horário agendado</span>
   <span class="grow"></span>
-  <span id="sb-engine"></span>
   <span id="sb-folder"></span>
+  <button class="sb-ver mono" id="sb-ver" type="button" title="Histórico de versões"><b id="sb-app"></b><span id="sb-engine"></span></button>
 </footer>
 
 <div id="layer"></div>

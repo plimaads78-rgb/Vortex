@@ -73,6 +73,9 @@ def _defaults() -> dict:
         "ffmpeg_path": "",
         "engine_auto_update": True,
         "lite_effects": False,
+        "theme_color": "#ff0011",          # cor de tema (acento da interface, logo, bandeja e atalhos)
+        "theme_icon_applied": "",          # cor já aplicada aos atalhos do Windows
+        "side_collapsed": False,           # barra lateral recolhida (só ícones)
         # notificações próprias do Vortex
         "notify_start": True,
         "notify_finish": True,

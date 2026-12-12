@@ -63,7 +63,11 @@ def main():
     from . import updater
     seen = str(settings.get("last_version_seen") or "")
     # quem já usava o Vortex (assistente concluído) e ainda não tinha a versão anotada também está atualizando
-    if "--updated" in sys.argv or (seen and seen != VERSION) or (not seen and settings.get("first_run_done")):
+    # aberto pelo instalador numa instalação nova (não atualização): o assistente com o tutorial da extensão no lugar do
+    # changelog, mesmo que configurações de uma instalação antiga tenham ficado no computador
+    fresh = "--installed" in sys.argv and "--updated" not in sys.argv
+    service.fresh_install = fresh
+    if not fresh and ("--updated" in sys.argv or (seen and seen != VERSION) or (not seen and settings.get("first_run_done"))):
         # a interface mostra as novidades desta versão (as betas anteriores à 1.0.0 tinham números maiores)
         beta = seen and updater.parse_version(seen) > updater.parse_version(VERSION)
         service.updated_from = "versão de testes" if beta else (seen or "anterior")

@@ -1,5 +1,52 @@
 # Registro de mudanças
 
+## 1.8.0 — 11/12/2026
+
+**Cor de tema e painel “Luz líquida”**
+- Escolha a cor do Vortex em Configurações › Aparência (8 cores prontas ou qualquer outra): muda na hora os botões, o
+  marcador da barra lateral, a barra do painel, os players, o logo e o ícone na bandeja, na janela e nos atalhos do Menu
+  Iniciar e da Área de trabalho.
+- Painel principal novo: 50 barras de vidro canelado com um brilho que nada por trás e acende as barras por onde passa.
+  O mouse conduz a luz; ao sair, ela fica onde parou. Baixando, as barras sobem e a luz acompanha o progresso real.
+
+**Janela**
+- Barra lateral nova, com ícones e contadores; recolha para uma faixa de ícones pelo botão ao lado da marca ou Ctrl+B.
+- Versão do Vortex e do motor de vídeo no canto inferior direito (clique: histórico de versões).
+- Com os detalhes abertos, o botão de novo download do painel vira só o ícone +.
+
+**Lista**
+- Seleção no padrão do Windows: Ctrl+clique, Shift+clique (Ctrl+Shift soma o intervalo), Shift+↑/↓, Ctrl+Espaço e
+  Ctrl+A. Com itens marcados, o clique simples junta ou tira da seleção, sem desfazer o que já estava marcado.
+- “Selecionar todos” e “Desmarcar todos” na barra de seleção.
+- Lista estreita (detalhes abertos): tamanho, status, velocidade e horários num bloco de duas linhas à direita.
+- Concluídos mostram a data e a hora em que terminaram no lugar da barra cheia.
+- Ícones por tipo para arquivos sem prévia (compactado, programa, imagem de disco, PDF, planilha, código…).
+
+**Player**
+- Gestos de mouse: clique pausa/toca; duplo clique na esquerda/direita volta/avança 10 s (cada clique a mais soma 10 s);
+  duplo clique no centro: tela cheia; segurar na direita: 2×; segurar na esquerda: volta rápido; roda: volume;
+  Shift+roda: ±5 s.
+- Zoom com Ctrl + roda (até 800%) em vídeos e imagens; arraste para mover e duplo clique para voltar.
+- Tela cheia com um só botão (canto inferior direito), F, duplo clique ou Esc para sair.
+- Áudio: capa do site ou a embutida no arquivo; sem capa, um disco que gira enquanto toca.
+
+**Extensão**
+- Áudio em sites de música (SoundCloud, Bandcamp, Audiomack, Mixcloud…): o popup mostra o que está tocando, com
+  título e artista, e põe a faixa no topo dos áudios; uma pílula “Baixar o que está tocando” aparece na página enquanto
+  há som; Alt+S também baixa. O arquivo sai como “Artista - Título.mp3”. Áudio protegido (DRM) é avisado.
+- “Marcar todas / Desmarcar todas” no popup.
+- Lote do post no X: GIFs e vídeos ainda sem player não somem mais da contagem; a lista e o tamanho original vêm do
+  que a própria página carregou.
+- TikTok: o botão funciona no feed “Para você” e aparece sobre as capas do Explorar, do perfil e da busca; posts de
+  fotos também são reconhecidos.
+- Botão direito sobre um link: só “Baixar link com Vortex” (sem “Salvar como GIF” nem “vídeo da página”).
+- Link que abre uma página em vez de um arquivo: o Vortex procura o vídeo na página; sem mídia, avisa em vez de salvar
+  um HTML.
+
+**Primeira instalação**
+- O assistente de boas-vindas traz um vídeo curto mostrando como instalar a extensão (navegadores baseados no Chrome e
+  Firefox/Tor), também em Navegadores › Ver tutorial. Instalação nova abre o assistente no lugar do changelog.
+
 ## 1.7.0 — 10/12/2026
 
 **Lote de imagens e vídeos do X (Twitter)**

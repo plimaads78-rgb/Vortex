@@ -812,6 +812,17 @@ class DesktopApp:
             # 1.6.0: mover arquivo já baixado e trocar a pasta de downloads (caminhos do Windows, sem diferenciar
             # maiúsculas): o item passa a apontar para o lugar novo e as subpastas são mantidas
             report["checks"]["move_files"] = self._uitest_move()
+            # 1.8.0: painel "Luz líquida" (canvas) e cor de tema: interface, ícone da janela/bandeja gerado na cor
+            report["checks"]["hero_canvas"] = js("(() => { const c = document.querySelector('#hero canvas.hbars'); return !!c && c.width > 0; })()")
+            js("applyTheme('#2f7bff')")
+            report["checks"]["theme_css"] = js("getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()")
+            try:
+                self.apply_theme("#2f7bff")
+                report["checks"]["theme_icon"] = theme.icon_file("#2f7bff").exists()
+            except Exception as e:  # noqa: BLE001
+                report["checks"]["theme_icon"] = f"erro: {e}"
+            js("applyTheme('#ff0011')")
+            self.apply_theme("#ff0011")
             # pedido de conexão de uma extensão: a janela tem de vir para a frente sem congelar
             answers = []
             self.service.request_pair("chrome-extension://teste-ci", "Navegador de teste", answers.append)
@@ -836,6 +847,8 @@ class DesktopApp:
                             and report["checks"]["list_columns"] >= 3 and report["checks"]["toast"] == "Teste do aviso.mp4"
                             and report["checks"]["toast_action"] == "Baixar" and report["checks"]["clipboard_offers"] == 2
                             and report["checks"]["copied_image_added"]
+                            and report["checks"]["hero_canvas"] is True and report["checks"]["theme_css"] == "#2f7bff"
+                            and report["checks"]["theme_icon"] is True
                             and report["checks"]["responds_after_pair"] and report["checks"]["pair_modals"] == 1
                             and report["checks"]["pair_answers"] == [False, False] and report["checks"]["responds_end"]
                             and report["checks"]["move_files"] == "ok")

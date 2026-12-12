@@ -2,7 +2,7 @@
 ; Gerado automaticamente pelo GitHub Actions — veja .github/workflows/build.yml
 
 #ifndef AppVersion
-  #define AppVersion "1.7.0"
+  #define AppVersion "1.8.0"
 #endif
 
 [Setup]
@@ -65,7 +65,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Instalando o Microsoft Edge WebView2 (necessário para a interface)…"; Flags: waituntilterminated; Check: not WebView2Installed
 Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden runasoriginaluser skipifdoesntexist; StatusMsg: "Atualizando os ícones do Windows…"
-Filename: "{app}\Vortex.exe"; Description: "Abrir o Vortex agora"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Vortex.exe"; Parameters: "--installed"; Description: "Abrir o Vortex agora"; Flags: nowait postinstall skipifsilent
 ; atualização feita pelo próprio Vortex (instalador silencioso com /UPDATE): reabre o programa e mostra as novidades
 Filename: "{app}\Vortex.exe"; Parameters: "--updated"; Flags: nowait runasoriginaluser; Check: IsUpdateMode
 

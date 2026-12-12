@@ -105,6 +105,7 @@ class VortexService:
         self.media_base = ""              # http://127.0.0.1:<porta> — vídeos, áudios e miniaturas para a interface
         self.media_key = secrets.token_urlsafe(18)
         self.updated_from = ""            # preenchido quando o Vortex acabou de ser atualizado
+        self.fresh_install = False        # aberto pelo instalador numa instalação nova (mostra o assistente)
         self.updater = Updater(settings, on_event=self._update_event)
         self.startup_intent = None        # ex.: abrir "Onde usar o Vortex" (atalho do Tor Browser)
         manager.on_event = self._manager_event
@@ -220,7 +221,7 @@ class VortexService:
     def info(self) -> dict:
         return {"version": VERSION, "ytdlp": ytdlp_version(), "ffmpeg": bool(find_ffmpeg(self.settings)),
                 "deno": bool(find_deno()), "categories": list(self.settings.get("categories").keys()) + [PRIVATE],
-                "firstRun": not self.settings.get("first_run_done"),
+                "firstRun": not self.settings.get("first_run_done") or self.fresh_install,
                 "updatedFrom": self.updated_from, "changelog": changelog_for(VERSION) if self.updated_from else "",
                 "intent": self.startup_intent, "browsersAsked": bool(self.settings.get("browsers_asked"))}
 

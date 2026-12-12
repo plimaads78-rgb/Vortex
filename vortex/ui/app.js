@@ -2345,7 +2345,7 @@ async function openSettings(tab = "geral") {
 const B_LETTER = { chrome: "C", edge: "E", brave: "B", opera: "O", operagx: "GX", vivaldi: "V", firefox: "F", firefoxdev: "F", firefoxnightly: "F", tor: "T" };
 async function openBrowsers(focus = "") {
   if (S.browsersModal) return;
-  const m = modal(`<div class="modal-head"><h2>Onde você quer usar o Vortex?</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
+  const m = modal(`<div class="modal-head"><h2>Onde você quer usar o Vortex?</h2><button class="btn sm ghost" data-x="tutorial" title="Vídeo curto mostrando a instalação">${I.play} Ver tutorial</button><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
     <div class="modal-body"><div class="dim" style="font-size:12.5px">No Tor Browser e no Firefox ESR o Vortex instala e conecta sozinho. Nos baseados no Chrome
       (Chrome, Edge, Brave, Opera, Vivaldi) cada perfil é instalado à parte: o Vortex abre as extensões no perfil certo e já copia o caminho — o
       navegador exige que o último clique seja seu.</div>
@@ -2406,6 +2406,7 @@ async function openBrowsers(focus = "") {
   m.el.addEventListener("click", async (e) => {
     const t = e.target.closest("button,[data-x]"); if (!t) return;
     if (t.dataset.x === "close") return m.close();
+    if (t.dataset.x === "tutorial") return openTutorial(/firefox|tor/i.test(t.closest(".modal")?.querySelector("[data-k]:checked")?.dataset.k || "") ? "firefox" : "chromium");
     if (t.dataset.copy) { e.preventDefault(); await copy(t.dataset.copy); return toast({ title: "Caminho copiado" }); }
     if (t.dataset.open) { e.preventDefault(); return call("open_path", t.dataset.open); }
     if (t.dataset.pick) { e.preventDefault(); const r = await call("browsers_pick_tor"); if (r && !r.ok && r.error) toast({ kind: "err", title: "Pasta errada", text: r.error }); return load(); }
@@ -2433,11 +2434,40 @@ async function openBrowsers(focus = "") {
   await load();
 }
 
+/* ------------------------------------------------------------ tutorial em vídeo da extensão
+   Dois vídeos curtos, sem som e com legendas: navegadores baseados no Chrome (modo do desenvolvedor e colar o caminho)
+   e Firefox ESR/Tor Browser (o Vortex instala conectado). Ficam no instalador: funcionam sem internet. */
+const TUTORIALS = [["chromium", "Opera, Chrome, Edge, Brave, Vivaldi"], ["firefox", "Firefox ESR e Tor Browser"]];
+function tutorialHTML(kind = "chromium", big = false) {
+  return `<div class="tut ${big ? "big" : ""}"><div class="tut-tabs" role="tablist">${TUTORIALS.map(([k, l]) => `<button type="button" role="tab" data-tut="${k}" aria-selected="${k === kind}">${l}</button>`).join("")}
+      ${big ? "" : `<button type="button" class="tut-max" data-tut-max title="Ver maior" aria-label="Ver o tutorial maior">${I.expand}</button>`}</div>
+    <video class="tut-v" src="media/tutorial-${kind}.mp4" autoplay muted loop playsinline preload="auto"></video></div>`;
+}
+function bindTutorial(root, onMax) {
+  root.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tut]");
+    if (t) {
+      e.stopPropagation();
+      root.querySelectorAll("[data-tut]").forEach((b) => b.setAttribute("aria-selected", String(b === t)));
+      const v = root.querySelector(".tut-v"); v.src = `media/tutorial-${t.dataset.tut}.mp4`; v.play().catch(() => {});
+      return;
+    }
+    if (e.target.closest("[data-tut-max]")) { e.stopPropagation(); onMax && onMax(root.querySelector('[data-tut][aria-selected="true"]')?.dataset.tut || "chromium"); }
+  });
+}
+function openTutorial(kind = "chromium") {
+  const m = modal(`<div class="modal-head"><h2>Como instalar a extensão</h2><button class="btn sm icon ghost" data-x="close" aria-label="Fechar">${I.close}</button></div>
+    <div class="modal-body">${tutorialHTML(kind, true)}</div>`, { cls: "wide tut-modal" });
+  bindTutorial(m.el);
+  m.el.addEventListener("click", (e) => { if (e.target.closest('[data-x="close"]')) m.close(); });
+}
+
 /* ------------------------------------------------------------ assistente (1ª execução / conectar navegador) */
 function openSetup() {
   let path = "", browser = "";
   const m = modal(`<div class="modal-head"><h2>Bem-vindo ao Vortex</h2><button class="btn sm icon ghost" data-x="skip" aria-label="Fechar">${I.close}</button></div>
-    <div class="modal-body"><div class="muted">Três passos rápidos e o navegador passa a mandar tudo para cá.</div><div class="steps" id="steps"></div></div>
+    <div class="modal-body"><div class="muted">Três passos rápidos e o navegador passa a mandar tudo para cá.</div><div class="steps" id="steps"></div>
+      <div class="section-title" style="margin-top:6px">VEJA COMO INSTALAR A EXTENSÃO</div>${tutorialHTML("chromium")}</div>
     <div class="modal-foot"><button class="btn ghost" data-x="skip">Pular por agora</button><span class="grow"></span><button class="btn primary" data-x="done">Concluir</button></div>`, { cls: "wide", onClose: () => call("first_run_done") });
   const draw = () => {
     $("#steps", m.el).innerHTML = `
@@ -2449,6 +2479,7 @@ function openSetup() {
         <p>${S.paired ? "Conectado. O botão sobre os vídeos e a captura de downloads já funcionam." : "Ao carregar, a extensão pede para se conectar. Clique em Permitir na janela que aparecer aqui."}</p></div></div>`;
   };
   const timer = setInterval(() => { if (m.closed) return clearInterval(timer); draw(); }, 1000);
+  bindTutorial($(".tut", m.el), (k) => openTutorial(k));
   m.el.addEventListener("click", async (e) => {
     const x = e.target.closest("[data-x]")?.dataset.x; if (!x) return;
     if (x === "skip" || x === "done") return m.close();

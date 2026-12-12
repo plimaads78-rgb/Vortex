@@ -862,3 +862,13 @@ ul.tight { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: 12
 .tg-inline { display: flex; gap: 8px; width: 100%; }
 .tg-inline .input { flex: 1; min-width: 0; }
 .tg-inline[hidden] { display: none; }
+
+/* tutorial em vídeo da extensão (assistente e Navegadores) */
+.tut { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #0b0b0e; }
+.tut-tabs { display: flex; align-items: center; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
+.tut-tabs [data-tut] { border: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; }
+.tut-tabs [data-tut][aria-selected="true"] { background: rgba(var(--acc-rgb), .16); color: #fff; }
+.tut-max { margin-left: auto; border: 0; background: none; color: var(--dim); width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; }
+.tut-max:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.tut-v { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.tut-modal { width: min(1040px, 92vw); }

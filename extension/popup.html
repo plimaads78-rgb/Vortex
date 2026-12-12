@@ -26,12 +26,19 @@
     <button id="xlot-open" class="primary">Lote de mídias do X</button>
   </div>
 
+  <div id="np" class="np" hidden>
+    <div class="np-art" id="np-art" aria-hidden="true"><i></i></div>
+    <div class="np-txt"><span class="np-k"><i class="eq" aria-hidden="true"><b></b><b></b><b></b></i>Tocando agora</span><b id="np-title"></b><span id="np-sub"></span></div>
+    <button id="np-save" class="primary" title="Baixar o áudio que está tocando (Alt+S na página)">Baixar áudio</button>
+  </div>
+
   <section class="page">
     <div class="host" id="host"></div>
     <h1>Mídias nesta página <span id="total" class="mono"></span></h1>
   </section>
 
   <div class="filters" id="filters" role="group" aria-label="Tipos capturados"></div>
+  <div class="selrow" id="selrow" hidden><button type="button" class="lnk" id="sel-all">Marcar todas</button><span class="dim" id="sel-n"></span></div>
   <div class="list" id="list"></div>
 
   <footer>

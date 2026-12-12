@@ -240,6 +240,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           return reply(r && typeof r.result === "string" ? r.result : "");
         } catch { return reply(""); }
       }
+      case "ctx-target": {   // sobre um link: só "Baixar link com Vortex"
+        const visible = !msg.link;
+        for (const id of ["vortex-gif", "vortex-page", "vortex-media"]) {
+          try { chrome.contextMenus.update(id, { visible }, () => void chrome.runtime.lastError); } catch { /* menu ainda não criado */ }
+        }
+        return reply(true);
+      }
       case "x-data": {   // posts com mídia que a própria página do X carregou (guardados pelo xpage.js)
         if (!chrome.scripting || !chrome.scripting.executeScript || !sender.tab) return reply("");
         try {

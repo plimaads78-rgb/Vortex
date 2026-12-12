@@ -5,6 +5,7 @@
   const TYPES = [["video", "Vídeos", ["video", "stream"]], ["audio", "Áudios", ["audio"]], ["doc", "Documentos", ["doc"]], ["image", "Imagens", ["image"]]];
   const LABEL = { video: "VÍDEO", stream: "STREAM", audio: "ÁUDIO", doc: "ARQ", image: "IMG" };
 
+  const flash = (t) => { $("msg").textContent = t; setTimeout(() => ($("msg").textContent = ""), 3000); };
   const cfg = await getConfig();
   const forced = new URLSearchParams(location.search).get("tab");
   const [tab] = forced ? [await chrome.tabs.get(+forced)] : await chrome.tabs.query({ active: true, currentWindow: true });
@@ -61,8 +62,33 @@
     });
   }
 
+  // tocando agora: o que a aba está tocando (sites de música); a faixa vai para o topo dos áudios, marcada com ▶
+  let np = null;
+  if (tab?.id != null && /^https?:/.test(tab.url || "")) {
+    try { np = await chrome.tabs.sendMessage(tab.id, { type: "vortex-now-playing" }, { frameId: 0 }); } catch { np = null; }
+    if (np && (np.video || !(np.playing || tab.audible))) np = null;
+  }
+  if (np) {
+    $("np").hidden = false;
+    $("np-title").textContent = np.title || tab.title || "Áudio desta página";
+    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    $("np-sub").textContent = [np.artist, np.duration ? `${fmt(np.time)} / ${fmt(np.duration)}` : ""].filter(Boolean).join(" · ") || hostOf(np.url);
+    if (np.drm) { $("np-sub").textContent = "Este site protege o áudio (DRM): não dá para baixar."; $("np-save").disabled = true; }
+    if (np.art && /^https?:/.test(np.art)) { $("np-art").style.backgroundImage = `url("${np.art.replace(/"/g, "%22")}")`; $("np-art").classList.add("has"); }
+    $("np-save").addEventListener("click", async () => {
+      $("np-save").disabled = true;
+      let r = null; try { r = await chrome.tabs.sendMessage(tab.id, { type: "vortex-now-playing", save: true }, { frameId: 0 }); } catch { r = null; }
+      flash(r && r.ok !== false && !r.error ? "Áudio enviado ao Vortex" : (r && r.error) || "Não foi possível enviar.");
+      if (r && r.ok !== false && !r.error) setTimeout(() => window.close(), 900); else $("np-save").disabled = false;
+    });
+  }
+  const bare = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u || ""; } };
+  const isPlaying = (m) => !!(np && np.src && (m.url === np.src || bare(m.url) === bare(np.src)));
+
   // mídias
   media = (await chrome.runtime.sendMessage({ type: "media-list", tabId: tab?.id })) || [];
+  // áudios: o que está tocando primeiro, depois do mais recente para o mais antigo
+  media = media.map((m, i) => ({ ...m, _i: i })).sort((a, b) => (isPlaying(b) - isPlaying(a)) || (a.type === "audio" && b.type === "audio" ? b._i - a._i : a._i - b._i));
   const groupOf = (m) => TYPES.find(([, , kinds]) => kinds.includes(m.type))?.[0] || "doc";
 
   function draw() {
@@ -77,13 +103,20 @@
     } else {
       $("list").innerHTML = TYPES.filter(([k]) => filters[k]).map(([key, label]) => {
         const items = visible.filter((m) => groupOf(m) === key); if (!items.length) return "";
-        return `<div class="group">${label.toUpperCase()}</div>` + items.map((m) => `
-          <label class="item"><input type="checkbox" data-k="${esc(m.key)}" ${off.has(m.key) ? "" : "checked"}>
-            <span class="badge">${LABEL[m.type] || "ARQ"}</span>
-            <span class="txt"><b title="${esc(m.url)}">${esc(m.name || m.url)}</b><span>${esc([m.type === "stream" ? "transmissão (HLS/DASH)" : "", fmtSize(m.size)].filter(Boolean).join(" · ") || hostOf(m.url))}</span></span></label>`).join("");
+        const groupLabel = key === "audio" && np && items.length > 1 ? `${label.toUpperCase()} · TOCANDO AGORA PRIMEIRO` : label.toUpperCase();
+        return `<div class="group">${groupLabel}</div>` + items.map((m) => {
+          const now = isPlaying(m);
+          return `<label class="item ${now ? "playing" : ""}"><input type="checkbox" data-k="${esc(m.key)}" ${off.has(m.key) ? "" : "checked"}>
+            <span class="badge">${now ? "▶ " : ""}${LABEL[m.type] || "ARQ"}</span>
+            <span class="txt"><b title="${esc(m.url)}">${esc(now && np.title ? np.title : m.name || m.url)}</b><span>${esc([now ? "tocando agora" : "", m.type === "stream" ? "transmissão (HLS/DASH)" : "", fmtSize(m.size)].filter(Boolean).join(" · ") || hostOf(m.url))}</span></span></label>`;
+        }).join("");
       }).join("");
     }
     const n = visible.filter((m) => !off.has(m.key)).length;
+    // marcar/desmarcar todas (as dos tipos à vista)
+    $("selrow").hidden = visible.length < 2;
+    $("sel-all").textContent = n === visible.length ? "Desmarcar todas" : "Marcar todas";
+    $("sel-n").textContent = `${n} de ${visible.length}`;
     $("send").textContent = n ? `Baixar ${n} ${n === 1 ? "selecionado" : "selecionados"}` : "Nada selecionado";
     $("send").disabled = !n || !st.online;
   }
@@ -91,9 +124,14 @@
     const b = e.target.closest("[data-f]"); if (!b) return;
     filters[b.dataset.f] = !filters[b.dataset.f]; chrome.storage.local.set({ filters }); draw();
   });
+  $("sel-all").addEventListener("click", () => {
+    const visible = media.filter((m) => filters[groupOf(m)]);
+    const all = visible.every((m) => !off.has(m.key));
+    for (const m of visible) all ? off.add(m.key) : off.delete(m.key);
+    draw();
+  });
   $("list").addEventListener("change", (e) => { const k = e.target.dataset.k; if (!k) return; e.target.checked ? off.delete(k) : off.add(k); draw(); });
 
-  const flash = (t) => { $("msg").textContent = t; setTimeout(() => ($("msg").textContent = ""), 3000); };
   $("send").addEventListener("click", async () => {
     const chosen = media.filter((m) => filters[groupOf(m)] && !off.has(m.key));
     $("send").disabled = true; let ok = 0;

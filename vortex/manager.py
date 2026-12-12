@@ -531,7 +531,22 @@ class DownloadManager:
                 engine = TelegramDownloader(item, self.settings, self.bucket, stop)
             else:
                 engine = HttpDownloader(item, self.settings, self.bucket, stop)
-            path = engine.run()
+            try:
+                path = engine.run()
+            except DownloadError as e:
+                # link que leva a uma página: procura o vídeo nela (yt-dlp); sem mídia, avisa em vez de salvar o HTML
+                if getattr(e, "code", "") != "html_page" or item.kind != "http" or stop.is_set():
+                    raise
+                log.info("link é uma página, procurando mídia nela: %s", item.url)
+                item.kind, item.detail = "video", "Procurando o vídeo na página…"
+                try:
+                    path = VideoDownloader(item, self.settings, stop, self._video_rate).run()
+                except DownloadStopped:
+                    raise
+                except Exception as e2:  # noqa: BLE001
+                    item.kind = "http"
+                    raise DownloadError("Este link abre uma página da web, não um arquivo, e não encontrei vídeo nela. "
+                                        "Abra a página e use o botão Baixar sobre o vídeo.", "html_page") from e2
             if stop.is_set():
                 raise DownloadStopped()
             if item.convert == "gif":

@@ -34,6 +34,10 @@ class DownloadStopped(Exception):
     """O download foi pausado/interrompido de propósito."""
 
 
+HTML_TYPES = ("text/html", "application/xhtml+xml")
+HTML_EXTS = (".html", ".htm", ".xhtml", ".mht", ".mhtml", ".shtml")
+
+
 class DownloadError(Exception):
     """Falha definitiva do download, com um código que a interface usa para sugerir a solução."""
 
@@ -160,8 +164,12 @@ class HttpDownloader:
             else:
                 total = int(r.headers.get("Content-Length") or 0)
             ctype = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
-            name = filename_from_cd(r.headers.get("Content-Disposition")) or name_from_url(r.url) \
-                or name_from_url(self.item.url) or "download"
+            cd_name = filename_from_cd(r.headers.get("Content-Disposition"))
+            name = cd_name or name_from_url(r.url) or name_from_url(self.item.url) or "download"
+            # link que abre uma página (aviso, login, redirecionamento) em vez de um arquivo: não salva o HTML
+            if ctype in HTML_TYPES and not cd_name and not name.lower().endswith(HTML_EXTS) \
+                    and not str(getattr(self.item, "filename", "") or "").lower().endswith(HTML_EXTS):
+                raise DownloadError("Este link abre uma página da web, não um arquivo.", "html_page")
             if not Path(name).suffix and ctype and ctype != "application/octet-stream":
                 ext = mimetypes.guess_extension(ctype)
                 if ext:

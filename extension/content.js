@@ -44,6 +44,138 @@
     if (urls.length) send({ type: "ctx-image", urls, page: pageUrl() });
   }, LC);
 
+  // popup: o que está tocando nesta aba
+  chrome.runtime.onMessage.addListener((m, _s, reply) => {
+    if (!m || m.type !== "vortex-now-playing" || !IS_TOP || life.signal.aborted) return;
+    if (m.save) { NowPlaying.save().then(reply); return true; }
+    reply(NowPlaying.info());
+  });
+
+  /* Menu do botão direito: sobre um link (mesmo com miniatura dentro), o Vortex mostra só "Baixar link" — sem "Salvar
+     como GIF" nem "Baixar vídeo desta página". O aviso sai no aperto do botão (no Windows o menu abre ao soltar). */
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 2) return;
+    const link = e.composedPath().some((n) => n instanceof HTMLAnchorElement && /^https?:/i.test(n.href || ""));
+    send({ type: "ctx-target", link });
+  }, LC);
+
+  /* ---------------------------------------------------------- áudio tocando agora (sites de música)
+     Sabe qual áudio está tocando: pelos eventos dos players da página e pelo título/artista que o próprio site publica
+     para os controles de mídia do Windows (MediaSession). O link da faixa vem do player do site (SoundCloud, Bandcamp,
+     Audiomack, Mixcloud…) ou da própria página; o Vortex baixa pelo motor de vídeo, só o áudio, com o nome
+     "Artista - Título". Mostra uma pílula discreta enquanto há som (sem vídeo à vista), responde ao popup e ao Alt+S. */
+  const NowPlaying = (() => {
+    if (!IS_TOP) return { info: () => null, active: () => false, save: async () => null };
+    let lastEl = null, pillHost = null, pillDismissed = false, pillT = 0, hideT = 0;
+    const isMedia = (n) => n instanceof HTMLMediaElement;
+    const onEv = (e) => { if (isMedia(e.target)) { if (e.type === "play" || e.type === "playing") lastEl = e.target; schedule(); } };
+    for (const ev of ["play", "playing", "pause", "ended", "emptied"]) document.addEventListener(ev, onEv, LC);
+    const visibleVideoPlaying = () => [...document.getElementsByTagName("video")].some((v) => {
+      if (v.paused || v.ended || !v.videoWidth) return false;
+      const r = v.getBoundingClientRect();
+      return r.width > 160 && r.height > 90 && r.bottom > 0 && r.top < innerHeight;
+    });
+    function trackUrl(title) {
+      const abs = (h) => { try { return new URL(h, location.href).href; } catch { return ""; } };
+      const pick = (sel) => { const a = document.querySelector(sel); return a && a.getAttribute("href") ? abs(a.getAttribute("href")) : ""; };
+      const host = SITE;
+      let u = "";
+      if (/(^|\.)soundcloud\.com$/.test(host)) u = pick(".playbackSoundBadge__titleLink, a.playbackSoundBadge__title");
+      else if (/(^|\.)bandcamp\.com$/.test(host)) u = pick("tr.current_track .title a, .track_row_view.current_track a[href*='/track/']") || (/\/(track|album)\//.test(location.pathname) ? location.href : "");
+      else if (/(^|\.)audiomack\.com$/.test(host)) u = pick("[class*='Player'] a[href*='/song/'], [class*='player'] a[href*='/song/']");
+      else if (/(^|\.)mixcloud\.com$/.test(host)) u = pick("[class*='PlayerControls'] a[href^='/'], [class*='player'] a[href^='/'][href$='/']");
+      if (!u && title) {
+        // link com o título da faixa dentro de uma barra fixa (o player do site)
+        const want = title.trim().toLowerCase();
+        for (const a of document.querySelectorAll("a[href]")) {
+          if ((a.textContent || "").trim().toLowerCase() !== want) continue;
+          let el = a, fixed = false;
+          for (let d = 0; el && d < 12; d++, el = el.parentElement) { const pos = getComputedStyle(el).position; if (pos === "fixed" || pos === "sticky") { fixed = true; break; } }
+          if (fixed) { u = abs(a.getAttribute("href")); break; }
+        }
+      }
+      return u || location.href;
+    }
+    function info() {
+      const ms = navigator.mediaSession, md = ms && ms.metadata;
+      const el = lastEl && lastEl.isConnected !== false ? lastEl : null;
+      const domPlaying = !!(el && !el.paused && !el.ended);
+      const playing = domPlaying || (ms && ms.playbackState === "playing");
+      if (!playing && !(el && el.currentTime > 0) && !md) return null;
+      const title = (md && md.title) || "", artist = (md && md.artist) || "", album = (md && md.album) || "";
+      const art = md && md.artwork && md.artwork.length ? String(md.artwork[md.artwork.length - 1].src || "") : "";
+      const src = el && /^https?:/i.test(el.currentSrc || "") ? el.currentSrc : "";
+      return { playing: !!playing, title, artist, album, art, src, time: el ? el.currentTime : 0,
+        duration: el && Number.isFinite(el.duration) ? el.duration : 0, url: trackUrl(title), video: visibleVideoPlaying(), page: location.href,
+        drm: !!(el && el.mediaKeys) };   // áudio protegido (DRM): não há arquivo que funcione fora do site
+    }
+    const active = () => { const i = info(); return !!(i && i.playing && !i.video && !i.drm); };
+    const niceName = (i) => {
+      const n = [i.artist, i.title].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+      return n ? n.slice(0, 150) + ".mp3" : "";
+    };
+    async function save(i = info()) {
+      if (!i) return null;
+      if (i.drm) return { ok: false, error: "Este site protege o áudio (DRM): não dá para baixar." };
+      const name = niceName(i);
+      return send({ type: "add", payload: { url: i.url, page: i.page, referer: i.page, mode: "video", quality: "audio", container: "mp3",
+        filename: name, meta: { title: name ? name.replace(/\.mp3$/, "") : document.title, thumbnail: i.art, page_url: i.page, page_title: document.title } } });
+    }
+    // pílula: "♪ Baixar o que está tocando" no canto, enquanto há som e nenhum vídeo à vista
+    function pill() {
+      if (pillHost) return pillHost;
+      pillHost = document.createElement("vortex-np");
+      pillHost.style.cssText = "all:initial;position:fixed;right:18px;bottom:18px;z-index:2147483646;";
+      const root = pillHost.attachShadow({ mode: "closed" });
+      root.innerHTML = `<style>
+        .p{display:flex;align-items:center;gap:8px;height:38px;padding:0 6px 0 14px;border-radius:19px;background:rgba(14,14,17,.92);color:#fff;
+          font:600 13px/1 "Segoe UI",system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.1);
+          opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;}
+        .p.on{opacity:1;transform:none}
+        .p button{all:unset;cursor:pointer}
+        .go{display:flex;align-items:center;gap:8px;max-width:320px}
+        .go i{font-style:normal;color:#ff4d5a;animation:b 1.2s ease-in-out infinite}
+        .go span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .x{width:26px;height:26px;border-radius:13px;display:grid;place-items:center;color:#aaa;font-size:16px}
+        .x:hover{background:rgba(255,255,255,.1);color:#fff}
+        @keyframes b{50%{opacity:.45}}
+      </style><div class="p"><button class="go" title="Baixar o áudio que está tocando com o Vortex (Alt+S)"><i>♪</i><span>Baixar o que está tocando</span></button><button class="x" title="Ocultar nesta página" aria-label="Ocultar">×</button></div>`;
+      const p = root.querySelector(".p"), go = root.querySelector(".go span");
+      root.querySelector(".go").addEventListener("click", async () => {
+        go.textContent = "Enviando…";
+        const r = await save();
+        go.textContent = r && r.ok !== false && !r.error ? "Enviado ao Vortex ✓" : r && r.code === "offline" ? "Vortex fechado" : "Falhou";
+        setTimeout(() => { go.textContent = "Baixar o que está tocando"; }, 2600);
+      });
+      root.querySelector(".x").addEventListener("click", () => { pillDismissed = true; p.classList.remove("on"); });
+      pillHost._p = p;
+      (document.body || document.documentElement).append(pillHost);
+      return pillHost;
+    }
+    function refresh() {
+      pillT = 0;
+      // o botão do Vortex desligado ou oculto neste site: a pílula também fica de fora
+      if (pillDismissed || !cfg || cfg.overlay === false || hiddenHere(cfg)) return;
+      const on = active();
+      if (on) { clearTimeout(hideT); const h = pill(); requestAnimationFrame(() => h._p.classList.add("on")); }
+      else if (pillHost) { clearTimeout(hideT); hideT = setTimeout(() => pillHost && pillHost._p.classList.remove("on"), 4000); }
+    }
+    function schedule() { if (!pillT) pillT = setTimeout(refresh, 300); }
+    // Alt+S em página sem o botão dos vídeos (site só de áudio): baixa o que está tocando
+    document.addEventListener("keydown", (e) => {
+      if (e.code !== "KeyS" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || hostEls.some((h) => h.tagName === "VORTEX-OVERLAY" && h.isConnected)) return;
+      const el = e.composedPath()[0] || e.target;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""))) return;
+      if (!active()) return;
+      e.preventDefault(); e.stopPropagation(); save();
+    }, LC);
+    const iv = setInterval(() => {
+      if (life.signal.aborted) { clearInterval(iv); if (pillHost) pillHost.remove(); return; }   // cópia antiga do script
+      if (!document.hidden) refresh();
+    }, 2000);
+    return { info, active, save };
+  })();
+
   /* ---------------------------------------------------------- arquivos linkados na página */
   if (IS_TOP) {
     const FILE = /\.(pdf|zip|rar|7z|exe|msi|apk|iso|docx?|xlsx?|pptx?|epub|mp4|webm|mkv|mov|mp3|m4a|ogg|flac|wav)(\?|#|$)/i;
@@ -158,8 +290,9 @@
     // /reels/audio/ID/ (página do áudio do reel) e afins não são posts: o "código" seria a palavra "audio"
     { host: /(^|\.)instagram\.com$/, links: 'a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]', page: /^\/(?:[^/]+\/)?(p|reels?|tv)\/[\w-]+/, here: true,
       clean: (h) => { const m = /instagram\.com\/(?:[^/]+\/)?(p|reels?|tv)\/([\w-]+)/.exec(h); return m && !IG_RESERVED.test(m[2]) ? `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/` : ""; } },
-    { host: /(^|\.)tiktok\.com$/, links: 'a[href*="/video/"]', page: /^\/@[^/]+\/video\/\d+/,
-      clean: (h) => { const m = /^(https?:\/\/[^/]+\/@[^/]+\/video\/\d+)/.exec(h); return m ? m[1] : ""; } },
+    // TikTok: vídeos e posts de fotos (/photo/); no feed "Para você" o link é montado pelo ID do cartão (tkPost)
+    { host: /(^|\.)tiktok\.com$/, links: 'a[href*="/video/"], a[href*="/photo/"]', page: /^\/@[^/]*\/(?:video|photo)\/\d+/, here: true,
+      clean: (h) => { const m = /^(https?:\/\/[^/]+\/@[^/]*\/(?:video|photo)\/\d+)/.exec(h); return m ? m[1] : ""; } },
     { host: /(^|\.)facebook\.com$/, links: 'a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch/?v="], a[href*="/watch?v="]', page: /^\/(reel\/\d+|watch|[^/]+\/videos\/\d+)/,
       clean: (h) => { try { const u = new URL(h); if (u.pathname.startsWith("/watch")) return u.searchParams.get("v") ? `${u.origin}/watch/?v=${u.searchParams.get("v")}` : ""; const m = /^\/(reel\/\d+|[^/]+\/videos\/(?:[^/]+\/)?\d+)/.exec(u.pathname); return m ? u.origin + m[0] : ""; } catch { return ""; } } },
     { host: /(^|\.)threads\.(net|com)$/, links: 'a[href*="/post/"]', page: /^\/@[^/]+\/post\/[\w-]+/,
@@ -174,6 +307,23 @@
       clean: (h) => { const m = /^(https?:\/\/(?:www\.)?tumblr\.com\/[\w-]+\/\d+)/.exec(h) || /^(https?:\/\/[\w-]+\.tumblr\.com\/post\/\d+)/.exec(h); return m ? m[1] : ""; } },
   ];
   const FEED = IS_TOP ? FEEDS.find((f) => f.host.test(SITE)) || null : null;
+
+  /* TikTok: o ID do vídeo fica no id do player (xgwrapper-0-7312…) ou em atributos do cartão; o @ vem do link do
+     autor no mesmo cartão (o yt-dlp aceita o link sem o @ também). */
+  function tkPost(media) {
+    let el = media;
+    for (let depth = 0; el && el !== document.body && depth < 14; depth++, el = el.parentElement) {
+      const attrs = [el.id, el.getAttribute?.("data-video-id"), el.getAttribute?.("data-item-id"), el.getAttribute?.("data-id")].filter(Boolean).join(" ");
+      const m = /(?:^|\D)(7\d{17,19}|6\d{17,19})(?:\D|$)/.exec(attrs);
+      if (m) {
+        const card = el.closest('article, [data-e2e*="item"], [class*="DivItemContainer"]') || el.parentElement || el;
+        const a = card.querySelector?.('a[href^="/@"], a[href*="tiktok.com/@"]');
+        const user = a ? (/\/@([\w.\-]+)/.exec(a.getAttribute("href")) || [])[1] || "" : "";
+        return { url: `https://www.tiktok.com/@${user}/video/${m[1]}`, box: card };
+      }
+    }
+    return null;
+  }
 
   /* Calculado na hora do clique, a partir do vídeo que está sob o botão: os feeds reaproveitam os elementos
      enquanto você rola, então nada fica guardado de antes. Na dúvida, devolve "" (melhor avisar que baixar o vídeo errado). */
@@ -201,6 +351,8 @@
         break;
       }
     }
+    // TikTok "Para você"/"Seguindo": o cartão não tem link do post; o ID do vídeo está no próprio player
+    if (/(^|\.)tiktok\.com$/.test(SITE)) { const t = tkPost(media); if (t) return t; }
     // página do próprio post ou visualizador de mídia. No Instagram, só para a mídia principal: um vizinho sem link
     // próprio ficaria com o endereço do reel aberto (baixaria o vídeo errado)
     if (!here) return { url: "", box: null };
@@ -564,6 +716,23 @@
       thumbnail: (thumbs[thumbs.length - 1] || {}).url || "", formats };
   }
 
+  /* --- X: dados que a página carregou (xpage.js, só nos navegadores baseados no Chrome) */
+  function xItemsFromData(p) {
+    const url = `https://x.com/${p.user || "i"}/status/${p.id}`;
+    const nVideos = p.media.filter((m) => m.type === "video").length;
+    const items = p.media.map((m) => (m.type === "image"
+      ? { key: `x:${m.mid}`, type: "image", via: "http", url: m.url, thumb: m.thumb, ext: m.ext, base: m.mid, w: m.w, h: m.h }
+      : { key: `x:v:${p.id}:${m.n}`, type: "video", via: m.url ? "http" : "video", url: m.url || (nVideos > 1 ? `${url}/video/${m.n}` : url),
+        thumb: m.thumb, ext: "mp4", w: m.w, h: m.h, duration: m.duration, gif: !!m.gif, base: m.thumb ? baseOf(m.thumb) : "" }));
+    return { post: { url, author: p.user, authorName: p.name, text: p.text, id: p.id, kind: "post" }, items: numbered(items), page: p.page, dom: false };
+  }
+  async function xCaptured(id) {
+    if (!id) return null;
+    let raw = ""; try { raw = await send({ type: "x-data" }); } catch { raw = ""; }
+    let data = null; try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+    const p = data && Array.isArray(data.posts) ? data.posts.find((x) => x && x.id === id) : null;
+    return p && Array.isArray(p.media) && p.media.length ? p : null;
+  }
   /* --- X: fotos ("orig") e vídeos (yt-dlp: status/ID/video/N = mídia N do post) */
   function xPost(box, url) {
     const quote = box && box.closest ? box.closest('article div[role="link"]') : null;
@@ -573,15 +742,17 @@
     let cells = [...art.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"]')].filter(mine);
     cells = cells.filter((c) => !cells.some((o) => o !== c && o.contains(c)));
     const id = (/status\/(\d+)/.exec(url) || [])[1] || "";
-    const isVid = (c) => !!c.querySelector("video") || c.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
+    // GIF ou vídeo ainda sem o player montado: só a miniatura (tweet_video_thumb, ext_tw_video_thumb, amplify_video_thumb)
+    const isVid = (c) => !!c.querySelector('video, img[src*="video_thumb/"]') || c.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
     const nVideos = cells.filter(isVid).length;
     const items = [];
     cells.forEach((c, i) => {
       const n = i + 1;
       if (isVid(c)) {
-        const v = c.querySelector("video");
+        const v = c.querySelector("video"), pic = c.querySelector('img[src*="video_thumb/"]');
+        const poster = (v && v.poster) || (pic && pic.src) || "";
         items.push({ key: `x:v:${id}:${n}`, type: "video", via: "video", url: nVideos > 1 ? `${url}/video/${n}` : url,
-          thumb: (v && v.poster) || "", ext: "mp4", base: v && v.poster ? baseOf(v.poster) : "", el: v || c });
+          thumb: poster, ext: "mp4", base: poster ? baseOf(poster) : "", el: v || pic || c });
         return;
       }
       const img = c.querySelector('img[src*="pbs.twimg.com/media/"]');
@@ -692,6 +863,16 @@
     }
     if (NET === "x" && url && box) {
       const r = xPost(box, url);
+      // a lista exata do post (fotos, GIFs e vídeos, com o tamanho original) vem do que a própria página do X carregou;
+      // a leitura da tela fica de reserva (um GIF ou vídeo ainda sem player mostra só a miniatura)
+      const data = await xCaptured(r.post.id);
+      if (data && data.media.length >= r.items.length) {
+        const d = xItemsFromData(data);
+        const els = r.items.filter((it) => it.el);
+        for (const it of d.items) { const twin = els.find((e) => e.key === it.key || (it.base && e.base === it.base)); if (twin) it.el = twin.el; }
+        if (d.items.length === 1 && els.length === 1 && !d.items[0].el) d.items[0].el = els[0].el;
+        return { post: { ...r.post, ...d.post, author: r.post.author || d.post.author, text: r.post.text || d.post.text }, items: d.items, current: matchTarget(d.items, target) };
+      }
       if (r.items.length) return { ...r, current: matchTarget(r.items, target) };
     }
     const area = box || (target && target.closest ? target.closest(BOXES) : null);
@@ -713,6 +894,7 @@
     if (cfg.overlay === false || hiddenHere(cfg)) return;
     if (/(^|\.)web\.telegram\.org$/.test(SITE)) { if (IS_TOP) initTelegram(); return; }   // Telegram Web: botão por mensagem
     if (NET) return init();                                  // redes sociais: imagens e vídeos dos posts
+    if (IS_TOP && /(^|\.)tiktok\.com$/.test(SITE)) return init();   // TikTok: capas dos cartões (Explorar, perfil, busca)
     // Só monta o botão quando há vídeo neste frame (anúncios e frames vazios não pagam nada).
     const videos = document.getElementsByTagName("video");
     if (videos.length) return init();
@@ -959,8 +1141,11 @@
     // Configurações › Redes sociais (no Vortex): botão sobre imagens e atalho Alt+S
     let social = { imageButton: true, shortcut: true };
     send({ type: "prefs" }).then((p) => { if (p && p.ok && p.social) social = { ...social, ...p.social }; if (p && p.ok && p.ffmpeg === false) hasFfmpeg = false; });
-    const imagesOn = () => !!NET && social.imageButton !== false;
-    const kindOf = (t) => (t && t.tagName === "IMG" ? "image" : "video");
+    const TK = /(^|\.)tiktok\.com$/.test(SITE);
+    // TikTok (Explorar, perfil, busca): a capa do cartão leva ao post; o botão baixa o vídeo do post, não a capa
+    const tkCard = (img) => TK && img && img.tagName === "IMG" ? FEED && img.closest(FEED.links) : null;
+    const imagesOn = () => (!!NET && social.imageButton !== false) || TK;
+    const kindOf = (t) => (t && t.tagName === "IMG" && !tkCard(t) ? "image" : "video");
     const labelFor = (t) => (kindOf(t) === "image" ? "Salvar imagem" : "Baixar");
     const MIN_IMG = 140;
     // imagem sob o mouse (mesmo coberta por camadas transparentes do site, como no Instagram)
@@ -971,6 +1156,7 @@
       const stack = els.filter((el) => el !== hostEl);
       const ok = (img) => {
         if (!(img instanceof HTMLImageElement) || hiddenVideos.has(img)) return false;
+        if (TK && !tkCard(img)) return false;
         const r = img.getBoundingClientRect();
         if (!(r.width >= MIN_IMG && r.height >= MIN_IMG && inside(r, x, y)) || /emoji|rsrc\.php/i.test(img.currentSrc || img.src || "")) return false;
         if (!img.complete || !img.naturalWidth) return false;                       // ainda carregando (tela entre stories)
@@ -1002,7 +1188,7 @@
     function refreshPill() {
       lbl.textContent = labelFor(target);
       go.setAttribute("aria-label", kindOf(target) === "image" ? "Salvar esta imagem com o Vortex" : "Baixar este vídeo com o Vortex");
-      allB.hidden = !(imagesOn() && target && (kindOf(target) === "image" || igStoryRef() || postUrlFor(target)));
+      allB.hidden = TK || !(imagesOn() && target && (kindOf(target) === "image" || igStoryRef() || postUrlFor(target)));
     }
 
     /* Três modos (opções da extensão):
@@ -1529,16 +1715,7 @@
     const xTime = (id) => { try { return Number(BigInt(id) >> 22n) + 1288834974657; } catch { return 0; } };
     const strip = ({ el, ...rest }) => rest;
     // um post guardado pelo xpage.js → as mídias no formato do lote (mesmas chaves do botão: o "Já baixada" vale nos dois)
-    function xFromData(p) {
-      const url = `https://x.com/${p.user || "i"}/status/${p.id}`;
-      const nVideos = p.media.filter((m) => m.type === "video").length;
-      const items = p.media.map((m) => (m.type === "image"
-        ? { key: `x:${m.mid}`, type: "image", via: "http", url: m.url, thumb: m.thumb, ext: m.ext, base: m.mid, w: m.w, h: m.h }
-        : { key: `x:v:${p.id}:${m.n}`, type: "video", via: m.url ? "http" : "video", url: m.url || (nVideos > 1 ? `${url}/video/${m.n}` : url),
-          thumb: m.thumb, ext: "mp4", w: m.w, h: m.h, duration: m.duration, gif: !!m.gif }));
-      return { post: { url, author: p.user, authorName: p.name, text: p.text, id: p.id, kind: "post" }, items: numbered(items),
-        t: xTime(p.id) || p.t, page: p.page, dom: false };   // ordem pelo número do post (mais novo primeiro)
-    }
+    const xFromData = (p) => ({ ...xItemsFromData(p), t: xTime(p.id) || p.t });   // ordem pelo número do post (mais novo primeiro)
     // os posts que estão na tela agora (também no Firefox, que não guarda os dados da página)
     function xFromDom() {
       const out = [], key = xPageKey();
@@ -1749,7 +1926,11 @@
         return lotOpen && lot && lot.page ? closeAll() : openPageLot();
       }
       const t = mediaAt(px, py);
-      if (!t) return;
+      if (!t) {   // nada sob o mouse: o áudio que está tocando (sites de música)
+        if (!NowPlaying.active()) return;
+        e.preventDefault(); e.stopPropagation();
+        return NowPlaying.save();
+      }
       e.preventDefault(); e.stopPropagation();
       closeAll(); show(t);
       if (await pageOld()) return showUpdated();

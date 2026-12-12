@@ -39,6 +39,28 @@ body.popup { width: 380px; padding: 14px 14px 10px; }
 .filter.on { border-style: solid; border-color: rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: #fff; }
 .filter.on .box { background: #ededf0; border-color: #ededf0; box-shadow: inset 0 0 0 2px #0b0b0d; }
 .list { position: relative; max-height: 330px; min-height: 120px; overflow-y: auto; border-top: 1px solid var(--line); margin: 0 -14px; padding: 2px 8px; }
+/* tocando agora (sites de música) */
+.np { position: relative; display: flex; align-items: center; gap: 11px; padding: 10px; margin-bottom: 10px; border-radius: 12px;
+  border: 1px solid rgba(255,77,90,.32); background: linear-gradient(90deg, rgba(229,32,46,.16), rgba(229,32,46,.04)); }
+.np-art { width: 44px; height: 44px; border-radius: 8px; flex-shrink: 0; background: #16161a center / cover; position: relative; overflow: hidden; }
+.np-art:not(.has) { border-radius: 50%; background: repeating-radial-gradient(circle, #141417 0 2px, #1d1d22 2px 3px); animation: spin 3s linear infinite; }
+.np-art:not(.has) i { position: absolute; inset: 34%; border-radius: 50%; background: radial-gradient(circle, #0b0b0d 0 18%, #ff4d5a 20%); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.np-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.np-k { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #ff8a93; }
+.np-txt b, .np-txt span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-txt span:last-child { font-size: 11.5px; color: var(--dim); }
+.np button { flex-shrink: 0; padding: 0 12px; height: 32px; }
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; }
+.eq b { width: 2px; background: #ff4d5a; animation: eq .9s ease-in-out infinite; }
+.eq b:nth-child(2) { animation-delay: -.3s; } .eq b:nth-child(3) { animation-delay: -.6s; }
+@keyframes eq { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+.item.playing { background: rgba(229,32,46,.1); box-shadow: inset 0 0 0 1px rgba(255,77,90,.35); }
+.item.playing .badge { border-color: #ff4d5a; color: #ff8a93; }
+.item .now { flex-shrink: 0; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #ff8a93; }
+.selrow { display: flex; align-items: center; gap: 10px; margin: -2px 0 6px; font-size: 12px; }
+.lnk { all: unset; cursor: pointer; color: #ff8a93; font-weight: 600; }
+.lnk:hover { text-decoration: underline; }
 .group { padding: 10px 6px 4px; font-size: 10px; font-weight: 700; letter-spacing: .14em; color: var(--dim); }
 .item { display: flex; align-items: center; gap: 10px; padding: 7px 6px; border-radius: 10px; cursor: pointer; }
 .item:hover { background: rgba(255,255,255,.04); }
